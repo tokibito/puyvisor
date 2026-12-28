@@ -7,15 +7,13 @@ implementation
 uses
   Puy.Testing,
   Puyvisor.Common,
-  Puyvisor.Vms,
-  System.SysUtils;
+  Puyvisor.Vms;
 
 [Test]
 procedure TakesHostNamesOnly;
-begin
-  for var Good in ['a', 'web-1', StringOfChar('a', 32)] do
-    CheckVmName(Good);
-  for var Bad in [
+var
+  Good: TArray<string> = ['a', 'web-1', 'abcdefghijklmnopqrstuvwxyz012345'];
+  Bad: TArray<string> = [
     '',
     '-a',
     'a-',
@@ -26,12 +24,16 @@ begin
     '..',
     'a b',
     'a'#10,
-    StringOfChar('a', 33)
-  ] do
+    'abcdefghijklmnopqrstuvwxyz0123456'
+  ];
+begin
+  for var Name in Good do
+    CheckVmName(Name);
+  for var Name in Bad do
     AssertRaises<EPuyvisor>(
       procedure
       begin
-        CheckVmName(Bad);
+        CheckVmName(Name);
       end
     );
 end;
