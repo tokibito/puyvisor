@@ -9,6 +9,7 @@ implementation
 
 uses
   Puy.CommandLine,
+  Puy.Console,
   Puy.Process,
   Puyvisor.Common,
   Puyvisor.Guest,
@@ -119,6 +120,8 @@ type
     RunnerVersion: string;
     [Help('let the jobs become root in the guest without a password')]
     Sudo: Boolean;
+    [Help('replace a registered runner; it stays on the list of GitHub until you remove it there')]
+    Force: Boolean;
   end;
 
   TRunnerRegisterOptions = record
@@ -474,7 +477,7 @@ begin
     Default(TRunnerInstallOptions)
   );
   Require(Options.Name, 'runner install', 'NAME');
-  InstallRunner(Options.Name, Options.RunnerVersion, Options.Sudo);
+  InstallRunner(Options.Name, Options.RunnerVersion, Options.Sudo, Options.Force);
   WriteLn(
     Format(
       'the runner is installed; register it with `puyvisor runner register %s --url URL`',
@@ -522,8 +525,19 @@ begin
   Registration.Labels := Options.Labels;
   Registration.Replace := Options.Replace;
   CheckRegistration(Registration);
-  // Raises early when the VM does not run
-  GuestCommand(Options.Name, 'true');
+  // Before asking for the token. This also brings up one that an earlier try left behind
+  if IsRegistered(Options.Name) then
+  begin
+    StartRunner(Options.Name);
+    WriteLn(
+      Format(
+        'the runner of %s is registered already, and runs; `puyvisor runner install %s ' +
+            '--force` makes room for another registration',
+        [Options.Name, Options.Name]
+      )
+    );
+    Exit(0);
+  end;
   RegisterRunner(Options.Name, Registration, ReadSecret('Registration token (not shown): '));
   WriteLn('the runner of ' + Options.Name + ' is registered and runs');
   Result := 0;

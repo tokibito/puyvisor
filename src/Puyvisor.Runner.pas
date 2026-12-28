@@ -24,8 +24,12 @@ type
 // Reads the answer of the GitHub API about a release. Arch is `amd64` or `arm64`
 function ParseRelease(const Json, Arch: string): TRunnerArchive;
 
-// Version is such as `2.330.0`, or empty for the latest
-procedure InstallRunner(const VmName, Version: string; AllowSudo: Boolean);
+// Version is such as `2.330.0`, or empty for the latest. Force replaces a registered runner
+procedure InstallRunner(const VmName, Version: string; AllowSudo, Force: Boolean);
+
+// Whether the guest has a registered runner. It may be stopped, or gone from GitHub
+function IsRegistered(const VmName: string): Boolean;
+procedure StartRunner(const VmName: string);
 
 // Raises unless the values are safe to hand to the runner
 procedure CheckRegistration(const Registration: TRegistration);
@@ -60,15 +64,18 @@ const
   ReleasesUrl = 'https://api.github.com/repos/actions/runner/releases/';
   RegisterScript = '/usr/local/lib/puyvisor/register-runner';
 
-  // Runs as root in the guest, after the archive. $1 is `sudo` or `no-sudo`. What root runs or
-  // reads later is outside of the directory of the runner, which a job can change
+  // Runs as root in the guest, after the archive. $1 is `sudo` or `no-sudo`, $2 is
+  // `force` or `keep`. What root runs or reads later is outside of the directory of the runner,
+  // which a job can change. It is a function, as the shell reads the script from the standard
+  // input: it has to have read all of it before a command inside can take the rest
   InstallScript = '''
     set -eu
+    main() {
     dir=/opt/actions-runner
-    archive=/var/tmp/puyvisor-runner.tar.gz
+    archive=/usr/local/lib/puyvisor/runner.tar.gz
     trap 'rm -f "$archive"' EXIT
-    if [ -e "$dir/.runner" ]; then
-      echo "a runner is registered in this guest already; it updates itself" >&2
+    if [ -e "$dir/.runner" ] && [ "$2" != force ]; then
+      echo "a runner is registered in this guest already, and updates itself; --force replaces it" >&2
       exit 1
     fi
     export DEBIAN_FRONTEND=noninteractive
@@ -76,6 +83,7 @@ const
     apt-get install -y -q --no-install-recommends ca-certificates curl git nftables
     id runner >/dev/null 2>&1 || useradd --create-home --shell /bin/bash runner
 
+    systemctl stop actions-runner.service 2>/dev/null || true
     rm -rf "$dir"
     mkdir -p "$dir"
     tar -xzf "$archive" -C "$dir" --no-same-owner
@@ -90,15 +98,14 @@ const
       rm -f /etc/sudoers.d/90-puyvisor-runner
     fi
 
-    mkdir -p /usr/local/lib/puyvisor
     cat > /usr/local/lib/puyvisor/firewall.nft <<'EOF'
-    # 10.0.2.2 is 127.0.0.1 of the host. Jobs have no business there
+    # QEMU takes these to 127.0.0.1 of the host. Jobs have no business there
     table inet puyvisor
     delete table inet puyvisor
     table inet puyvisor {
       chain output {
         type filter hook output priority 0; policy accept;
-        meta skuid runner ip daddr 10.0.2.2 reject
+        meta skuid runner ip daddr { 10.0.2.2, 255.255.255.255 } reject
       }
     }
     EOF
@@ -131,12 +138,13 @@ const
     Wants=network-online.target
     After=network-online.target puyvisor-firewall.service
     Requires=puyvisor-firewall.service
+    ConditionPathExists=/opt/actions-runner/.runner
 
     [Service]
     User=runner
     WorkingDirectory=/opt/actions-runner
     ExecStart=/opt/actions-runner/runsvc.sh
-    KillMode=process
+    KillMode=mixed
     KillSignal=SIGTERM
     TimeoutStopSec=60
 
@@ -144,8 +152,10 @@ const
     WantedBy=multi-user.target
     EOF
     systemctl daemon-reload
-    systemctl enable -q puyvisor-firewall.service
+    systemctl enable -q puyvisor-firewall.service actions-runner.service
     systemctl restart puyvisor-firewall.service
+    }
+    main "$@" </dev/null
     ''';
 
 function ParseRelease(const Json, Arch: string): TRunnerArchive;
@@ -216,25 +226,44 @@ begin
     raise EPuyvisor.Create(Format('%s failed (%s)', [What, Status.ToString]));
 end;
 
-procedure InstallRunner(const VmName, Version: string; AllowSudo: Boolean);
+function IsRegistered(const VmName: string): Boolean;
 begin
-  // Before the download, to learn early whether the VM runs
-  var Probe := GuestCommand(VmName, 'test ! -e /opt/actions-runner/.runner')
+  var Status := GuestCommand(VmName, 'if [ -e /opt/actions-runner/.runner ]; then exit 10; fi')
       .Stdin(TStdio.Null)
       .Status;
-  if not Probe.Success then
-    raise EPuyvisor.Create('the guest cannot be reached, or has a registered runner already');
+  Result := Status.Code = 10;
+  if not Result then
+    RequireSuccess(Status, 'looking into the guest');
+end;
+
+procedure InstallRunner(const VmName, Version: string; AllowSudo, Force: Boolean);
+begin
+  // Before the download, to learn early whether it is any use
+  if not Force and IsRegistered(VmName) then
+    raise EPuyvisor.Create(
+      'a runner is registered in the guest already, and updates itself; ' +
+          '`--force` replaces it'
+    );
+  if Force then
+    GuestCommand(VmName, 'true');
   var Archive := FindRelease(Version, LoadVm(VmName).Arch);
   var Path := FetchArchive(Archive);
   Note('Installing the runner ' + Archive.Version + ' in ' + VmName);
   RequireSuccess(
-    GuestCommand(VmName, 'sudo sh -c ''cat > /var/tmp/puyvisor-runner.tar.gz''')
+    GuestCommand(
+      VmName,
+      'sudo sh -c ''mkdir -p /usr/local/lib/puyvisor && cat > ' +
+          '/usr/local/lib/puyvisor/runner.tar.gz'''
+    )
         .Stdin(TStdio.FromFile(Path))
         .Status,
     'copying the runner'
   );
   RequireSuccess(
-    GuestCommand(VmName, 'sudo bash -s ' + IfThen(AllowSudo, 'sudo', 'no-sudo'))
+    GuestCommand(
+      VmName,
+      'sudo bash -s ' + IfThen(AllowSudo, 'sudo', 'no-sudo') + IfThen(Force, ' force', ' keep')
+    )
         .Input(InstallScript + #10)
         .Status,
     'installing the runner'
@@ -283,21 +312,21 @@ procedure RegisterRunner(
 begin
   CheckRegistration(Registration);
   CheckToken(Token);
+  // In one go, so that a lost connection does not leave a registered runner that does not run
+  var Script := 'test -x %0:s || { echo "run \`puyvisor runner install\` first" >&2; exit 1; }; ' +
+      'sudo -H -u runner %0:s %1:s && sudo systemctl start actions-runner.service';
   RequireSuccess(
-    GuestCommand(
-      VmName,
-      Format(
-        'test -x %0:s || { echo "run \`puyvisor runner install\` first" ' +
-            '>&2; exit 1; }; exec sudo -H -u runner %0:s %1:s',
-        [RegisterScript, RegistrationArguments(Registration)]
-      )
-    )
+    GuestCommand(VmName, Format(Script, [RegisterScript, RegistrationArguments(Registration)]))
         .Input(Token + #10)
         .Status,
     'registering the runner'
   );
+end;
+
+procedure StartRunner(const VmName: string);
+begin
   RequireSuccess(
-    GuestCommand(VmName, 'sudo systemctl enable -q --now actions-runner.service')
+    GuestCommand(VmName, 'sudo systemctl start actions-runner.service')
         .Stdin(TStdio.Null)
         .Status,
     'starting the runner'

@@ -130,9 +130,10 @@ Puy で書き、読み取り専用のディスクとしてつなぐ。
 `install` と `register` に分ける。`install` の後は、登録トークンを渡せば動く。
 
 `install`: GitHub の API から最新版（または `--version`）のファイル名と SHA-256 を得て、ホストで取得と照合をし、
-SSH でゲストへ送って `/opt/actions-runner` に展開する。専用ユーザー `runner` を作り、依存パッケージを入れる。
+SSH でゲストの root だけが書ける場所へ送り、`/opt/actions-runner` に展開する。専用ユーザー `runner` を作り、依存パッケージを入れる。
 `runner` に sudo は与えない（要るなら `--sudo`）。
-QEMU の user モードではゲストの `10.0.2.2` がホストの `127.0.0.1` に届くので、`runner` からの通信を nftables で断つ。
+QEMU の user モードではゲストの `10.0.2.2` と、UDP の `255.255.255.255` がホストの `127.0.0.1` に届くので、
+`runner` からの通信を nftables で断つ。systemd のユニットはここで有効にし、`.runner`（登録済みの印）があるときだけ動く。
 
 `register`: 登録トークンの通り道は次のとおり。
 
@@ -140,6 +141,6 @@ QEMU の user モードではゲストの `10.0.2.2` がホストの `127.0.0.1`
 2. SSH の標準入力でゲストのスクリプトに渡す。引数、ファイル、記録には書かない
 3. スクリプトは `runner` に切り替わった後で標準入力から読み、環境変数 `ACTIONS_RUNNER_INPUT_TOKEN` で
    `config.sh` に渡す。`ps` や sudo の記録には出ず、読めるのは `runner` と root だけ
-4. 登録が済んだら、`install` で置いた systemd のユニットを有効にして動かす。付属の `svc.sh` は使わない
+4. 登録と同じ 1 回の SSH で、`install` で置いた systemd のユニットを動かす。付属の `svc.sh` は使わない
 
 puyvisor はトークンを作らず、GitHub の認証情報も受け取らない。
