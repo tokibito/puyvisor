@@ -5,7 +5,7 @@ interface
 implementation
 
 uses
-  Puy.OS,
+  Puy.Crypto,
   Puy.Testing,
   Puyvisor.Common,
   System.IOUtils,
@@ -23,7 +23,7 @@ procedure WritesAPrivateFileAndReplacesIt;
 begin
   var Directory := TPath.Combine(
     TPath.GetTempPath,
-    'puyvisor-test-' + GetProcessId.ToString + '-common'
+    'puyvisor-test-' + TCryptoRandom.Token(8)
   );
   EnsurePrivateDirectory(Directory);
   try

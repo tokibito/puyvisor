@@ -52,6 +52,7 @@ implementation
 uses
   Puy.Json,
   Puy.Paths,
+  Puy.Serialization,
   Puyvisor.Common,
   Puyvisor.Download,
   System.Classes,
@@ -153,8 +154,14 @@ begin
   Stored := Default(TStoredImage);
   if not TFile.Exists(RecordPath(Id)) or not TFile.Exists(ImagePath(Id)) then
     Exit(False);
-  Stored := TJson.Deserialize<TStoredImage>(TFile.ReadAllText(RecordPath(Id)));
-  Result := True;
+  try
+    Stored := TJson.Deserialize<TStoredImage>(TFile.ReadAllText(RecordPath(Id)));
+    Result := True;
+  except
+    // A broken record is as good as none: the next pull writes a new one
+    on E: ESerializationError do
+      Result := False;
+  end;
 end;
 
 function AlgorithmName(Version: TSHA2Version): string;
@@ -189,8 +196,8 @@ begin
   Result.Algorithm := AlgorithmName(Source.HashVersion);
   Result.Hash := Expected;
   Note('Downloading ' + Result.Url);
-  // Without its record an image does not count, so the two never disagree
-  DeleteIfExists(RecordPath(Source.Id));
+  // A failure keeps the old image and its record. If the end comes between the two writes, the
+  // hash of the record does not match, which CopyImageVerified and the next pull notice
   DownloadVerified(Result.Url, ImagePath(Source.Id), Expected, Source.HashVersion);
   Result.PulledAt := TInstant.FromUnixSeconds(TInstant.Now.ToUnixSeconds).ToString;
   WriteFileAtomic(RecordPath(Source.Id), TJson.Serialize<TStoredImage>(Result));
@@ -222,10 +229,16 @@ procedure RemoveImage(const Id: string);
 begin
   var Lock := LockImage(Id);
   try
-    if not TFile.Exists(ImagePath(Id)) and not TFile.Exists(RecordPath(Id)) then
+    var Found := False;
+    // The last is what a killed download leaves
+    for var Path in [RecordPath(Id), ImagePath(Id), PartPath(ImagePath(Id))] do
+      if TFile.Exists(Path) then
+      begin
+        Found := True;
+        TFile.Delete(Path);
+      end;
+    if not Found then
       raise EPuyvisor.Create('image ' + Id + ' is not stored');
-    DeleteIfExists(RecordPath(Id));
-    DeleteIfExists(ImagePath(Id));
   finally
     Lock.Release;
   end;
@@ -238,20 +251,24 @@ begin
     var Stored: TStoredImage;
     if not TryGetStoredImage(Source.Id, Stored) then
       raise EPuyvisor.Create('image ' + Source.Id + ' is not stored');
-    TFile.Copy(ImagePath(Source.Id), TargetPath);
-    if not SameText(
-      THashSHA2.GetHashStringFromFile(TargetPath, Source.HashVersion),
-      Stored.Hash
-    ) then
-    begin
-      TFile.Delete(TargetPath);
-      raise EPuyvisor.Create(
-        Format(
-          'the stored image %s has changed since it was verified: ' +
-              'run `puyvisor image pull %0:s`',
-          [Source.Id]
-        )
-      );
+    if TFile.Exists(TargetPath, False) then
+      raise EPuyvisor.Create(TargetPath + ' already exists');
+    try
+      TFile.Copy(ImagePath(Source.Id), TargetPath);
+      if not SameText(
+        THashSHA2.GetHashStringFromFile(TargetPath, Source.HashVersion),
+        Stored.Hash
+      ) then
+        raise EPuyvisor.Create(
+          Format(
+            'the stored image %s has changed since it was verified: ' +
+                'run `puyvisor image pull %s`',
+            [Source.Id, Source.Id]
+          )
+        );
+    except
+      DeleteIfExists(TargetPath);
+      raise;
     end;
   finally
     Lock.Release;

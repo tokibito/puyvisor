@@ -105,8 +105,12 @@ begin
     raise EUsage.Create(GeneralHelp, 2);
   var Command := Args[0];
   var Rest := Args[1..];
-  if (Command = 'image') and (Length(Rest) > 0) then
+  if Command = 'image' then
   begin
+    if Length(Rest) = 0 then
+      raise EUsage.Create(GeneralHelp, 2);
+    if (Rest[0] = '--help') or (Rest[0] = '-h') then
+      raise EUsage.Create(GeneralHelp, 0);
     Command := Command + ' ' + Rest[0];
     Rest := Rest[1..];
   end;

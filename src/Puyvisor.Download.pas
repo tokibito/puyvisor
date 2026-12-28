@@ -23,6 +23,9 @@ procedure StoreVerified(
   const Url: string
 );
 
+// Where a download is until it is verified
+function PartPath(const Path: string): string;
+
 implementation
 
 uses
@@ -36,6 +39,11 @@ function NewClient: THTTPClient;
 begin
   Result := THTTPClient.Create;
   Result.UserAgent := 'puyvisor/' + AppVersion;
+end;
+
+function PartPath(const Path: string): string;
+begin
+  Result := Path + '.part';
 end;
 
 procedure RequireHttps(const Url: string);
@@ -72,7 +80,7 @@ const
 begin
   var ShowProgress := TConsole.IsTerminal(TStandardStream.Error) and (Total > 0);
   var Hash := THashSHA2.Create(Version);
-  var Part := Path + '.part';
+  var Part := PartPath(Path);
   try
     var Target := TFileStream.Create(Part, fmCreate);
     try

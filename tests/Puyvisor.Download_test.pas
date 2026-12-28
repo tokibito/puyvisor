@@ -5,6 +5,7 @@ interface
 implementation
 
 uses
+  Puy.Crypto,
   Puy.Testing,
   Puyvisor.Common,
   Puyvisor.Download,
@@ -32,7 +33,7 @@ end;
 [Test]
 procedure StoresOnlyWhatHasTheHash;
 begin
-  var Path := TPath.Combine(TPath.GetTempPath, 'puyvisor-test-store');
+  var Path := TPath.Combine(TPath.GetTempPath, 'puyvisor-test-' + TCryptoRandom.Token(8));
   var Good := THashSHA2.GetHashString('body');
   StoreVerified(TStringStream.Create('body'), Path, Good, TSHA2Version.SHA256, -1, 'x');
   Assert(TFile.ReadAllText(Path) = 'body');
