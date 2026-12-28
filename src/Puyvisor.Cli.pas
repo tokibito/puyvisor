@@ -9,8 +9,17 @@ implementation
 
 uses
   Puy.CommandLine,
+  Puy.Console,
+  Puy.Process,
   Puyvisor.Common,
+  Puyvisor.Guest,
+  Puyvisor.Holder,
+  Puyvisor.Host,
   Puyvisor.Images,
+  Puyvisor.Vms,
+  System.Classes,
+  System.IOUtils,
+  System.RegularExpressions,
   System.SysUtils;
 
 type
@@ -30,16 +39,105 @@ type
     Id: string;
   end;
 
+  TVmOptions = record
+    [Positional]
+    Name: string;
+  end;
+
+  TCreateOptions = record
+    [Positional]
+    Name: string;
+    [Help('image, see `puyvisor image list`')]
+    Image: string;
+    [Range(1, 256)]
+    [Help('virtual CPUs')]
+    Cpus: Integer;
+    [Range(512, 1048576)]
+    [ValueName('MIB')]
+    [Help('memory in MiB')]
+    Memory: Integer;
+    [Range(4, 65536)]
+    [ValueName('GIB')]
+    [Help('size of the disk in GiB')]
+    Disk: Integer;
+    [ValueName('FILE')]
+    [Help('public key that may log in, too (repeatable)')]
+    SshKey: TArray<string>;
+    [Help('only make the VM')]
+    NoStart: Boolean;
+    [Range(1, 86400)]
+    [ValueName('SECONDS')]
+    [Help('how long to wait for the guest')]
+    Timeout: Integer;
+  end;
+
+  TStartOptions = record
+    [Positional]
+    Name: string;
+    [Help('do not wait for the guest')]
+    NoWait: Boolean;
+    [Range(1, 86400)]
+    [ValueName('SECONDS')]
+    [Help('how long to wait for the guest')]
+    Timeout: Integer;
+  end;
+
+  TStopOptions = record
+    [Positional]
+    Name: string;
+    [Range(1, 86400)]
+    [ValueName('SECONDS')]
+    [Help('how long to wait for the end')]
+    Timeout: Integer;
+  end;
+
+  TDeleteOptions = record
+    [Positional]
+    Name: string;
+    [Help('kill the VM first if it runs')]
+    Force: Boolean;
+  end;
+
+  TSshOptions = record
+    [Positional]
+    Name: string;
+    [AfterDoubleDash]
+    [Help('command for the shell of the guest; none for a login')]
+    Command: TArray<string>;
+  end;
+
+  TLogsOptions = record
+    [Positional]
+    Name: string;
+    [Help('show the log of the process that holds the VM instead')]
+    Holder: Boolean;
+  end;
+
 const
   GeneralHelp = '''
     puyvisor runs Debian and Ubuntu VMs without a screen.
 
     Usage: puyvisor <command> [options]
 
+    VMs:
+      create NAME           Make a VM, start it and wait until it is set up
+      list                  Show the VMs
+      status NAME           Show one VM
+      start NAME            Start a VM
+      stop NAME             Press the power button and wait for the guest to end
+      kill NAME             Cut the power
+      delete NAME           Delete a VM with its disk
+      ssh NAME [-- CMD]     Log in to the guest, or run a command there
+      logs NAME             Show the serial console of the guest
+      run NAME              Hold a VM in the foreground (for a service manager)
+
     Images:
       image list            Show the images that can be used
       image pull ID         Download the current image and verify its hash
       image remove ID       Delete a downloaded image
+
+    Host:
+      doctor                Check what puyvisor needs
 
     Run `puyvisor <command> --help` for the options of a command.
     ''';
@@ -54,7 +152,11 @@ function Parse<T>(const Command: string; const Args: TArray<string>; const Initi
 begin
   var Outcome: TCommandLineResult;
   if not TCommandLine.TryParse<T>(Args, Initial, Result, Outcome) then
-    raise EUsage.Create(Outcome.Text.Replace('puyvisor', 'puyvisor ' + Command), Outcome.ExitCode);
+    raise EUsage.Create(
+      Outcome.Text.Replace('Usage: puyvisor', 'Usage: puyvisor ' + Command)
+          .Replace('''puyvisor --help''', '''puyvisor ' + Command + ' --help'''),
+      Outcome.ExitCode
+    );
 end;
 
 procedure Require(const Value, Command, What: string);
@@ -99,6 +201,267 @@ begin
   Result := 0;
 end;
 
+function Doctor(const Args: TArray<string>): Integer;
+begin
+  Parse<TNoOptions>('doctor', Args, Default(TNoOptions));
+  Result := 0;
+  for var Check in HostPlatform.CheckHost do
+  begin
+    WriteLn(Format('%-7s %s: %s', [IfThen(Check.Ok, 'ok', 'MISSING'), Check.Title, Check.Detail]));
+    if not Check.Ok then
+      Result := 1;
+  end;
+end;
+
+function ReadPublicKey(const Path: string): string;
+begin
+  Result := TFile.ReadAllText(Path).Trim;
+  if not TRegEx.IsMatch(Result, '^(ssh|ecdsa|sk)-[a-zA-Z0-9@.-]+ [A-Za-z0-9+/=]+( [^\n]*)?$') then
+    raise EPuyvisor.Create(Path + ' is not one public key of SSH');
+end;
+
+procedure StartAndWait(const Name: string; Wait: Boolean; Timeout: Integer);
+begin
+  StartHolder(Name);
+  if Wait then
+  begin
+    Note('Waiting for the guest');
+    WaitUntilReady(Name, Timeout);
+  end;
+end;
+
+function Create(const Args: TArray<string>): Integer;
+begin
+  var Initial := Default(TCreateOptions);
+  Initial.Image := 'debian-13';
+  Initial.Cpus := 2;
+  Initial.Memory := 2048;
+  Initial.Disk := 20;
+  Initial.Timeout := 600;
+  var Options := Parse<TCreateOptions>('create', Args, Initial);
+  Require(Options.Name, 'create', 'NAME');
+  CheckVmName(Options.Name);
+  if TDirectory.Exists(VmDirectory(Options.Name)) then
+    raise EPuyvisor.Create('there is already a VM `' + Options.Name + '`');
+  var Platform := HostPlatform;
+  for var Check in Platform.CheckHost do
+    if not Check.Ok then
+      raise EPuyvisor.Create(Check.Title + ': ' + Check.Detail);
+  var Source := FindImage(Options.Image, HostArch);
+  var Keys: TArray<string> := nil;
+  for var Path in Options.SshKey do
+    Keys := Keys + [ReadPublicKey(Path)];
+
+  var Vm := Default(TVmConfig);
+  Vm.Name := Options.Name;
+  Vm.Image := Source.Id;
+  Vm.ImageHash := EnsureImage(Source).Hash;
+  Vm.Arch := HostArch;
+  Vm.Cpus := Options.Cpus;
+  Vm.MemoryMiB := Options.Memory;
+  Vm.DiskGiB := Options.Disk;
+  Vm.CreatedAt := TInstant.FromUnixSeconds(TInstant.Now.ToUnixSeconds).ToString;
+  Note('Making ' + Vm.Name + ' from ' + Source.Id);
+  CreateVm(Vm, Source, Platform, Keys);
+  if Options.NoStart then
+    WriteLn(Vm.Name + ' is made; start it with `puyvisor start ' + Vm.Name + '`')
+  else
+  begin
+    StartAndWait(Vm.Name, True, Options.Timeout);
+    WriteLn(Vm.Name + ' is ready; log in with `puyvisor ssh ' + Vm.Name + '`');
+  end;
+  Result := 0;
+end;
+
+function List(const Args: TArray<string>): Integer;
+begin
+  Parse<TNoOptions>('list', Args, Default(TNoOptions));
+  WriteLn(
+    Format(
+      '%-32s %-9s %-13s %4s %8s %6s  %s',
+      ['NAME', 'STATE', 'IMAGE', 'CPUS', 'MEMORY', 'DISK', 'SSH']
+    )
+  );
+  for var Name in VmNames do
+  begin
+    var Vm := LoadVm(Name);
+    var Status := VmStatus(Name);
+    var Ssh := IfThen(
+      Status.Ssh.Port > 0,
+      Format('%s:%d', [Status.Ssh.Host, Status.Ssh.Port]),
+      '-'
+    );
+    WriteLn(
+      Format(
+        '%-32s %-9s %-13s %4d %5d MB %3d GB  %s',
+        [
+          Name,
+          StateText(Status.State),
+          Vm.Image,
+          Vm.Cpus,
+          Vm.MemoryMiB,
+          Vm.DiskGiB,
+          Ssh
+        ]
+      )
+    );
+  end;
+  Result := 0;
+end;
+
+// For the commands that take only the name of a VM that exists
+function VmArgument(const Command: string; const Args: TArray<string>): string;
+begin
+  Result := Parse<TVmOptions>(Command, Args, Default(TVmOptions)).Name;
+  Require(Result, Command, 'NAME');
+  LoadVm(Result);
+end;
+
+function Status(const Args: TArray<string>): Integer;
+begin
+  var Vm := LoadVm(VmArgument('status', Args));
+  var Now := VmStatus(Vm.Name);
+  WriteLn('name:    ' + Vm.Name);
+  WriteLn('state:   ' + StateText(Now.State));
+  WriteLn('image:   ' + Vm.Image);
+  WriteLn(
+    Format('size:    %d CPUs, %d MiB memory, %d GiB disk', [Vm.Cpus, Vm.MemoryMiB, Vm.DiskGiB])
+  );
+  WriteLn('created: ' + Vm.CreatedAt);
+  if Now.Pid > 0 then
+  begin
+    WriteLn('started: ' + Now.StartedAt);
+    WriteLn('holder:  process ' + Now.Pid.ToString);
+    WriteLn(Format('ssh:     %s:%d', [Now.Ssh.Host, Now.Ssh.Port]));
+  end;
+  WriteLn('files:   ' + VmDirectory(Vm.Name));
+  Result := 0;
+end;
+
+function Start(const Args: TArray<string>): Integer;
+begin
+  var Initial := Default(TStartOptions);
+  Initial.Timeout := 600;
+  var Options := Parse<TStartOptions>('start', Args, Initial);
+  Require(Options.Name, 'start', 'NAME');
+  LoadVm(Options.Name);
+  if VmStatus(Options.Name).State = TVmState.Running then
+  begin
+    WriteLn(Options.Name + ' runs already');
+    Exit(0);
+  end;
+  StartAndWait(Options.Name, not Options.NoWait, Options.Timeout);
+  WriteLn(Options.Name + IfThen(Options.NoWait, ' runs', ' is ready'));
+  Result := 0;
+end;
+
+function Stop(const Args: TArray<string>): Integer;
+begin
+  var Initial := Default(TStopOptions);
+  Initial.Timeout := 120;
+  var Options := Parse<TStopOptions>('stop', Args, Initial);
+  Require(Options.Name, 'stop', 'NAME');
+  LoadVm(Options.Name);
+  if VmStatus(Options.Name).State <> TVmState.Stopped then
+  begin
+    TellHolder(Options.Name, 'stop');
+    if not WaitUntilStopped(Options.Name, Options.Timeout) then
+      raise EPuyvisor.Create(
+        Format(
+          '%s still runs after %d seconds; `puyvisor kill %s` cuts the power',
+          [Options.Name, Options.Timeout, Options.Name]
+        )
+      );
+  end;
+  WriteLn(Options.Name + ' is stopped');
+  Result := 0;
+end;
+
+procedure KillAndWait(const Name: string);
+begin
+  if VmStatus(Name).State = TVmState.Stopped then
+    Exit;
+  TellHolder(Name, 'kill');
+  if not WaitUntilStopped(Name, 30) then
+    raise EPuyvisor.Create(Name + ' does not end');
+end;
+
+function Kill(const Args: TArray<string>): Integer;
+begin
+  var Name := VmArgument('kill', Args);
+  KillAndWait(Name);
+  WriteLn(Name + ' is stopped');
+  Result := 0;
+end;
+
+function Delete(const Args: TArray<string>): Integer;
+begin
+  var Options := Parse<TDeleteOptions>('delete', Args, Default(TDeleteOptions));
+  Require(Options.Name, 'delete', 'NAME');
+  LoadVm(Options.Name);
+  if Options.Force then
+    KillAndWait(Options.Name);
+  DeleteVm(Options.Name);
+  WriteLn(Options.Name + ' is deleted');
+  Result := 0;
+end;
+
+function Ssh(const Args: TArray<string>): Integer;
+begin
+  var Options := Parse<TSshOptions>('ssh', Args, Default(TSshOptions));
+  Require(Options.Name, 'ssh', 'NAME');
+  // As ssh does it: the words become one line for the shell of the guest
+  GuestCommand(Options.Name, string.Join(' ', Options.Command), True).Exec;
+  Result := 1; // not reached
+end;
+
+// The guest writes the console, so it must not control the terminal of the reader
+function WithoutControls(const Data: TBytes): TBytes;
+begin
+  Result := nil;
+  SetLength(Result, Length(Data));
+  var Count := 0;
+  var I := 0;
+  while I < Length(Data) do
+  begin
+    var B := Data[I];
+    Inc(I);
+    if (B = 27) and (I < Length(Data)) and (Data[I] = Ord('[')) then
+    begin
+      Inc(I);
+      while (I < Length(Data)) and (Data[I] in [$20..$3F]) do
+        Inc(I);
+      Inc(I);
+    end
+    else if (B = $C2) and (I < Length(Data)) and (Data[I] in [$80..$9F]) then
+      Inc(I)
+    else if (B = 9) or (B = 10) or ((B >= 32) and (B <> 127)) then
+    begin
+      Result[Count] := B;
+      Inc(Count);
+    end;
+  end;
+  SetLength(Result, Count);
+end;
+
+function Logs(const Args: TArray<string>): Integer;
+begin
+  var Options := Parse<TLogsOptions>('logs', Args, Default(TLogsOptions));
+  Require(Options.Name, 'logs', 'NAME');
+  LoadVm(Options.Name);
+  var Path := VmFile(Options.Name, IfThen(Options.Holder, 'holder.log', 'console.log'));
+  if not TFile.Exists(Path) then
+    raise EPuyvisor.Create(Options.Name + ' has no log yet');
+  var Data := WithoutControls(TFile.ReadAllBytes(Path));
+  TConsole.Output.WriteBuffer(Data, Length(Data));
+  Result := 0;
+end;
+
+function Run(const Args: TArray<string>): Integer;
+begin
+  Result := HoldVm(VmArgument('run', Args), HostPlatform);
+end;
+
 function Dispatch(const Args: TArray<string>): Integer;
 begin
   if Length(Args) = 0 then
@@ -121,6 +484,17 @@ begin
       WriteLn('puyvisor ' + AppVersion);
       Result := 0;
     end;
+    'create': Result := Create(Rest);
+    'list': Result := List(Rest);
+    'status': Result := Status(Rest);
+    'start': Result := Start(Rest);
+    'stop': Result := Stop(Rest);
+    'kill': Result := Kill(Rest);
+    'delete': Result := Delete(Rest);
+    'ssh': Result := Ssh(Rest);
+    'logs': Result := Logs(Rest);
+    'run': Result := Run(Rest);
+    'doctor': Result := Doctor(Rest);
     'image list': Result := ImageList(Rest);
     'image pull': Result := ImagePull(Rest);
     'image remove': Result := ImageRemove(Rest);

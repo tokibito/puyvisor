@@ -71,7 +71,7 @@ systemd ─────────────同じ `run`───────
 `Puyvisor.Platform` の `IPlatform` に閉じ込める。
 
 - `CheckHost`: 前提の確認
-- `CreateDisk`: 配布イメージから VM のディスクを作る（macOS では raw に変える）
+- `PrepareDisk`: コピーした配布イメージを、指定の大きさのディスクにする（macOS では raw に変える）
 - `StartMachine`: VM を起動し、`IMachine` を返す
 - `AutostartFile`: 自動起動の設定ファイル（systemd / launchd / タスク スケジューラ）
 
@@ -88,10 +88,10 @@ images/ID.img, ID.json        照合済みのイメージと、そのハッシ�
 runner/                       照合済みの runner のアーカイブ
 locks/                        ロック用の空ファイル（消さない）
 vms/NAME/vm.json              CPU、メモリ、前回の SSH のポートなど
-vms/NAME/disk.qcow2           ディスク（イメージとは独立）
+vms/NAME/disk.img             ディスク（イメージとは独立。形式は OS ごとに決める）
 vms/NAME/seed.iso             cloud-init の種
 vms/NAME/id_ed25519, known_hosts   この VM 専用の SSH の鍵と、ゲストのホスト鍵
-vms/NAME/console.log, holder.log   ゲストのコンソールと、保持プロセスの記録
+vms/NAME/console.log, holder.log, qemu.log   ゲストのコンソール、保持プロセス、QEMU の記録
 vms/NAME/control.sock, qmp.sock    動いている間だけあるソケット（パスは 107 バイトまでなので長さを確かめる）
 ```
 
@@ -110,7 +110,7 @@ vms/NAME/control.sock, qmp.sock    動いている間だけあるソケット（
 
 ## ゲストの初期設定
 
-cloud-init の NoCloud。`user-data`、`meta-data`、`network-config` を入れた ISO 9660（ラベル `cidata`）を
+cloud-init の NoCloud。`user-data` と `meta-data` を入れた ISO 9660（ラベル `cidata`）を
 Puy で書き、読み取り専用のディスクとしてつなぐ。
 
 - ユーザー `puyvisor`（鍵だけでログイン、パスワードなしの sudo）、ホスト名、ディスクの拡張
