@@ -1,0 +1,134 @@
+// What the other units share: the exception, the directories and small file helpers
+unit Puyvisor.Common;
+
+interface
+
+uses
+  System.SysUtils;
+
+const
+  AppVersion = '0.1.0';
+  OwnerOnlyFile: TFilePermissions = [TFilePermission.fpOwnerRead, TFilePermission.fpOwnerWrite];
+  OwnerOnlyDirectory: TFilePermissions = [
+    TFilePermission.fpOwnerRead,
+    TFilePermission.fpOwnerWrite,
+    TFilePermission.fpOwnerExecute
+  ];
+
+type
+  // A failure to show to the user as it is, without a stack trace
+  EPuyvisor = class(Exception);
+
+// The directory with everything puyvisor keeps
+function DataDirectory: string;
+function ImagesDirectory: string;
+function RunnerDirectory: string;
+function LocksDirectory: string;
+function VmsDirectory: string;
+
+// Creates a directory with mode 0700, and its parents, unless it exists
+procedure EnsurePrivateDirectory(const Path: string);
+
+// Replaces a file in one step, so that a reader sees the old or the new contents. Mode 0600
+procedure WriteFileAtomic(const Path, Contents: string);
+
+// Deletes a file if it is there
+procedure DeleteIfExists(const Path: string);
+
+// One argument for a POSIX shell
+function ShellQuote(const S: string): string;
+
+// Progress and notes go to the standard error, results to the standard output
+procedure Note(const S: string);
+
+implementation
+
+uses
+  Puy.Crypto,
+  System.IOUtils;
+
+function DataDirectory: string;
+begin
+  Result := GetEnvironmentVariable('PUYVISOR_HOME');
+  if Result <> '' then
+    Exit(TPath.GetFullPath(Result));
+  var Base := GetEnvironmentVariable('XDG_DATA_HOME');
+  if not TPath.IsPathRooted(Base) then
+  begin
+    var Home := TPath.GetHomePath;
+    if Home = '' then
+      raise EPuyvisor.Create('no home directory: set PUYVISOR_HOME');
+    Base := TPath.Combine(Home, '.local', 'share');
+  end;
+  Result := TPath.Combine(Base, 'puyvisor');
+end;
+
+function ImagesDirectory: string;
+begin
+  Result := TPath.Combine(DataDirectory, 'images');
+end;
+
+function RunnerDirectory: string;
+begin
+  Result := TPath.Combine(DataDirectory, 'runner');
+end;
+
+function LocksDirectory: string;
+begin
+  Result := TPath.Combine(DataDirectory, 'locks');
+end;
+
+function VmsDirectory: string;
+begin
+  Result := TPath.Combine(DataDirectory, 'vms');
+end;
+
+procedure EnsurePrivateDirectory(const Path: string);
+begin
+  if TDirectory.Exists(Path) then
+    Exit;
+  var Parent := TPath.GetDirectoryName(Path);
+  if (Parent <> '') and (Parent <> Path) then
+    EnsurePrivateDirectory(Parent);
+  try
+    TDirectory.CreateNew(Path, OwnerOnlyDirectory);
+  except
+    // Another puyvisor was faster
+    on E: EInOutError do
+      if not TDirectory.Exists(Path) then
+        raise;
+  end;
+end;
+
+procedure WriteFileAtomic(const Path, Contents: string);
+begin
+  var Temporary := Path + '.' + TCryptoRandom.Token(6) + '.tmp';
+  try
+    var Stream := TFile.CreateNew(Temporary, OwnerOnlyFile);
+    Stream.WriteText(Contents);
+    Stream.Close;
+    if not RenameFile(Temporary, Path) then
+      raise EPuyvisor.Create('cannot write ' + Path);
+  except
+    DeleteIfExists(Temporary);
+    raise;
+  end;
+end;
+
+procedure DeleteIfExists(const Path: string);
+begin
+  if TFile.Exists(Path, False) then
+    TFile.Delete(Path);
+end;
+
+function ShellQuote(const S: string): string;
+begin
+  Result := '''' + S.Replace('''', '''\''''') + '''';
+end;
+
+procedure Note(const S: string);
+begin
+  WriteLn(ErrOutput, S);
+end;
+
+end.
