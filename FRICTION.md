@@ -9,7 +9,7 @@ Puy 0.4.0（linux-x64）で `puyvisor` を書いていて見つけた不具合�
 
 | 番号 | 種類・影響 | 内容 |
 | --- | --- | --- |
-| F-01 | 不具合・中 | ファイルのハッシュの途中で SIGTERM を受けると `finally` が動かない |
+| F-01 | 不具合・中 | 主タスクがファイルを読み続けている途中で SIGTERM を受けると `finally` が動かない |
 | F-02 | 不足・中 | `TCommandLine` にサブコマンドがない |
 | F-03 | 書きにくさ・中 | 説明のないユニットが多い |
 | F-04 | 不足・中 | OpenPGP の署名を確かめられない |
@@ -20,15 +20,20 @@ Puy 0.4.0（linux-x64）で `puyvisor` を書いていて見つけた不具合�
 | F-09 | 不足・低 | OpenSSH の形式で鍵を書き出せない |
 | F-10 | 不足・低 | 子プロセスを新しいセッションで起動できない（`setsid`） |
 
-## F-01 不具合・中: ファイルのハッシュの途中で SIGTERM を受けると `finally` が動かない
+## F-01 不具合・中: 主タスクがファイルを読み続けている途中で SIGTERM を受けると `finally` が動かない
 
 `puy help diff` には、最初の SIGTERM と Ctrl+C で `finally` が動くとある。`Sleep` の途中ならそのとおりだが、
-`THashSHA2.GetHashStringFromFile` の途中だと取り消されず、3 秒後に `finally` なしで終わる。
+主タスクで直接ファイルを読み続けていると取り消されず、既定の猶予の 3 秒が過ぎて `finally` なしで終わる。
 
 ```pascal
-uses System.Hash;
+uses System.Classes, System.SysUtils;
+var F := TFileStream.Create('/dev/zero', fmOpenRead); // 終わらない読み取りの代わり
+var B: TBytes;
+SetLength(B, 65536);
 try
-  WriteLn(THashSHA2.GetHashStringFromFile('/dev/zero')); // 終わらない読み取りの代わり
+  while F.Read(B, Length(B)) > 0 do
+  begin
+  end;
 finally
   WriteLn('finally');
 end;
@@ -39,11 +44,13 @@ $ puy run f01.pas & sleep 1; kill -TERM $!; wait
 puy: terminated by SIGTERM (grace period of 3000 ms exceeded)
 ```
 
-同じ呼び出しを `TTask.WithTimeout(20000, …)` で包むと、SIGTERM ですぐに `finally` が動く。時間切れでも中断できる。
-取り消す仕組みはあるのに、主タスクから直接呼ぶときだけ効いていないように見える。
+`THashSHA2.GetHashStringFromFile('/dev/zero')` でも同じ。どちらも `TTask.WithTimeout(20000, …)` で包むと、SIGTERM で
+すぐに `finally` が動く。取り消す仕組みはあるのに、主タスクから直接読むときだけ効いていないように見える。
 
-影響: 数百 MB のイメージをコピーして照合する `create` を Ctrl+C で止めると、秘密鍵を含む作りかけのディレクトリが残ることがある。
-迂回: 次の `create` と `delete` で残骸を消す（`src/Puyvisor.Vms.pas` の `Sweep`）。
+影響: 読み取りが 3 秒以内に終われば `finally` は動くので、速いディスクで数百 MB のイメージを照合する程度なら問題は出ない。
+遅いディスクや数 GB のファイルでは、秘密鍵を含む作りかけのディレクトリが残りうる。
+迂回: 子タスクで読む。または `TSignals.ShutdownGrace` を延ばす（中断はされず、読み終わるのを待つ）。
+puyvisor は、残っても次の `create` と `delete` で消す（`src/Puyvisor.Vms.pas` の `Sweep`）。
 
 ## F-02 不足・中: `TCommandLine` にサブコマンドがない
 

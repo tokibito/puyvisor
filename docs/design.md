@@ -76,7 +76,7 @@ systemd ─────────────同じ `run`───────
 - `CheckHost`: 前提の確認
 - `PrepareDisk`: コピーした配布イメージを、指定の大きさのディスクにする（macOS では raw に変える）
 - `StartMachine`: VM を起動し、`IMachine` を返す
-- `AutostartFile`: 自動起動の設定ファイル（systemd / launchd / タスク スケジューラ）
+- `Autostart`: 自動起動の設定ファイル（systemd / launchd / タスク スケジューラ）の置き場所、中身、登録の手順
 
 `IMachine` は `RequestStop`、`Kill`、`Exited`（終わりを待つ future）、`SshEndpoint`（SSH の
 ホストとポート）を持つ。macOS の拡張の
@@ -130,7 +130,7 @@ Puy で書き、読み取り専用のディスクとしてつなぐ。
 
 `install` と `register` に分ける。`install` の後は、登録トークンを渡せば動く。
 
-`install`: GitHub の API から最新版（または `--version`）のファイル名と SHA-256 を得て、ホストで取得と照合をし、
+`install`: GitHub の API から最新版（または `--runner-version`）のファイル名と SHA-256 を得て、ホストで取得と照合をし、
 SSH でゲストの root だけが書ける場所へ送り、`/opt/actions-runner` に展開する。専用ユーザー `runner` を作り、依存パッケージを入れる。
 `runner` に sudo は与えない（要るなら `--sudo`）。
 QEMU の user モードではゲストの `10.0.2.2` と、UDP の `255.255.255.255` がホストの `127.0.0.1` に届くので、

@@ -102,7 +102,16 @@ systemd の設定ファイルを出力し、登録のコマンドを表示しま
 書き込まれるので、`~/.local/bin` などに置いたものから実行してください。登録する前に `puyvisor stop ci` で止めます。
 
 登録した後も `list`、`stop`、`ssh` などはそのまま使えます。`puyvisor start` で起動した VM は systemd の管理の外で動くので、
-起動には `sudo systemctl start puyvisor-ci` を使ってください。
+起動には `sudo systemctl start puyvisor-ci` を使ってください。応答しない VM を `puyvisor kill` で止めると、systemd が
+異常終了とみなして起動し直すことがあります。そのときは `sudo systemctl stop puyvisor-ci` で止めます。
+
+やめるとき、VM を消す前には、登録を外します。
+
+```console
+$ sudo systemctl disable --now puyvisor-ci
+$ sudo rm /etc/systemd/system/puyvisor-ci.service
+$ sudo systemctl daemon-reload
+```
 
 ## 置き場所
 
