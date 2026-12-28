@@ -15,6 +15,7 @@ uses
   Puyvisor.Holder,
   Puyvisor.Host,
   Puyvisor.Images,
+  Puyvisor.Runner,
   Puyvisor.Vms,
   System.IOUtils,
   System.RegularExpressions,
@@ -111,6 +112,28 @@ type
     Holder: Boolean;
   end;
 
+  TRunnerInstallOptions = record
+    [Positional]
+    Name: string;
+    [Help('version of the runner, such as 2.330.0 (none for the latest)')]
+    RunnerVersion: string;
+    [Help('let the jobs become root in the guest without a password')]
+    Sudo: Boolean;
+  end;
+
+  TRunnerRegisterOptions = record
+    [Positional]
+    Name: string;
+    [Help('https://github.com/OWNER/REPOSITORY or https://github.com/ORGANIZATION')]
+    Url: string;
+    [Help('name of the runner (none for that of the VM)')]
+    RunnerName: string;
+    [Help('more labels, separated by commas')]
+    Labels: string;
+    [Help('take the place of a runner of the same name')]
+    Replace: Boolean;
+  end;
+
 const
   GeneralHelp = '''
     puyvisor runs Debian and Ubuntu VMs without a screen.
@@ -133,6 +156,11 @@ const
       image list            Show the images that can be used
       image pull ID         Download the current image and verify its hash
       image remove ID       Delete a downloaded image
+
+    GitHub Actions:
+      runner install NAME   Install the runner in a guest
+      runner register NAME --url URL
+                            Register it with the token on the standard input, and run it
 
     Host:
       doctor                Check what puyvisor needs
@@ -438,13 +466,76 @@ begin
   Result := HoldVm(VmArgument('run', Args), HostPlatform);
 end;
 
+function RunnerInstall(const Args: TArray<string>): Integer;
+begin
+  var Options := Parse<TRunnerInstallOptions>(
+    'runner install',
+    Args,
+    Default(TRunnerInstallOptions)
+  );
+  Require(Options.Name, 'runner install', 'NAME');
+  InstallRunner(Options.Name, Options.RunnerVersion, Options.Sudo);
+  WriteLn(
+    Format(
+      'the runner is installed; register it with `puyvisor runner register %s --url URL`',
+      [Options.Name]
+    )
+  );
+  Result := 0;
+end;
+
+// One line of the standard input, which a terminal does not show
+function ReadSecret(const Prompt: string): string;
+begin
+  if not TConsole.IsTerminal(TStandardStream.Input) then
+    Exit(TConsole.ReadLine.Trim);
+  Write(ErrOutput, Prompt);
+  Flush(ErrOutput);
+  var Line := '';
+  TConsole.WithRawMode(
+    procedure
+    begin
+      var Buffer: TBytes := [0];
+      while (TConsole.Input.Read(Buffer, 0, 1) = 1) and not (Buffer[0] in [4, 10, 13]) do
+        if Buffer[0] in [8, 127] then
+          Line := Line.Substring(0, Line.Length - 1)
+        else
+          Line := Line + Chr(Buffer[0]);
+    end
+  );
+  WriteLn(ErrOutput);
+  Result := Line.Trim;
+end;
+
+function RunnerRegister(const Args: TArray<string>): Integer;
+begin
+  var Options := Parse<TRunnerRegisterOptions>(
+    'runner register',
+    Args,
+    Default(TRunnerRegisterOptions)
+  );
+  Require(Options.Name, 'runner register', 'NAME');
+  Require(Options.Url, 'runner register', '--url');
+  var Registration := Default(TRegistration);
+  Registration.Url := Options.Url;
+  Registration.RunnerName := Options.RunnerName;
+  Registration.Labels := Options.Labels;
+  Registration.Replace := Options.Replace;
+  CheckRegistration(Registration);
+  // Raises early when the VM does not run
+  GuestCommand(Options.Name, 'true');
+  RegisterRunner(Options.Name, Registration, ReadSecret('Registration token (not shown): '));
+  WriteLn('the runner of ' + Options.Name + ' is registered and runs');
+  Result := 0;
+end;
+
 function Dispatch(const Args: TArray<string>): Integer;
 begin
   if Length(Args) = 0 then
     raise EUsage.Create(GeneralHelp, 2);
   var Command := Args[0];
   var Rest := Args[1..];
-  if Command = 'image' then
+  if (Command = 'image') or (Command = 'runner') then
   begin
     if Length(Rest) = 0 then
       raise EUsage.Create(GeneralHelp, 2);
@@ -471,6 +562,8 @@ begin
     'logs': Result := Logs(Rest);
     'run': Result := Run(Rest);
     'doctor': Result := Doctor(Rest);
+    'runner install': Result := RunnerInstall(Rest);
+    'runner register': Result := RunnerRegister(Rest);
     'image list': Result := ImageList(Rest);
     'image pull': Result := ImagePull(Rest);
     'image remove': Result := ImageRemove(Rest);
