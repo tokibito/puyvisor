@@ -1,0 +1,459 @@
+// The VMs in the data directory: making, finding, starting and deleting them
+unit Puyvisor.Vms;
+
+interface
+
+uses
+  Puy.Paths,
+  Puyvisor.Images,
+  Puyvisor.Platform;
+
+type
+  // `vm.json`
+  TVmConfig = record
+    Name: string;
+    Image: string;
+    ImageHash: string;
+    Arch: string;
+    Cpus: Integer;
+    MemoryMiB: Integer;
+    DiskGiB: Integer;
+    // The port of the last start, 0 before the first
+    SshPort: Integer;
+    CreatedAt: string;
+  end;
+
+  TVmState = (Stopped, Starting, Running, Stopping, NotResponding);
+
+  TVmStatus = record
+    State: TVmState;
+    Pid: Integer;
+    Ssh: TSshEndpoint;
+    StartedAt: string;
+  end;
+
+// Raises unless Name can be a host name and a part of a path
+procedure CheckVmName(const Name: string);
+// Raises unless a new VM can get Name
+procedure CheckNewVm(const Name: string);
+function VmDirectory(const Name: string): string;
+function VmFile(const Name, FileName: string): string;
+function VmNames: TArray<string>;
+function LoadVm(const Name: string): TVmConfig;
+procedure SaveVm(const Vm: TVmConfig);
+
+// Who has the lock may start, change and delete the VM; the holder has it as long as the VM
+// runs. Raises when somebody has it for longer than a moment
+function LockVm(const Name: string): TFileLock;
+
+function VmStatus(const Name: string): TVmStatus;
+function StateText(State: TVmState): string;
+
+// ExtraKeys are more public keys that may log in
+procedure CreateVm(
+  const Vm: TVmConfig;
+  const Source: TImageSource;
+  const Platform: IPlatform;
+  const ExtraKeys: TArray<string>
+);
+
+// Starts the holder on its own and returns when the VM runs
+procedure StartHolder(const Name: string);
+// Sends `stop` or `kill`. It is no error when the VM ends meanwhile
+procedure TellHolder(const Name, Command: string);
+// Cuts the power, even if the holder does not answer any more
+procedure KillVm(const Name: string);
+// For the holder, which has the lock: lets KillVm find it
+procedure RecordHolder(const Name: string);
+// False when the time is over
+function WaitUntilStopped(const Name: string; Seconds: Integer): Boolean;
+procedure DeleteVm(const Name: string);
+
+implementation
+
+uses
+  Puy.Crypto,
+  Puy.Json,
+  Puy.OS,
+  Puy.Process,
+  Puy.Tasks,
+  Puyvisor.CloudInit,
+  Puyvisor.Common,
+  Puyvisor.Control,
+  Puyvisor.Ssh,
+  System.Generics.Collections,
+  System.IOUtils,
+  System.RegularExpressions,
+  System.SysUtils;
+
+type
+  // `holder.json`
+  THolderRecord = record
+    Pid: Integer;
+    StartId: string;
+  end;
+
+const
+  // sun_path has 108 bytes with the zero at its end
+  MaxSocketPath = 107;
+  LockWaitMs = 3000;
+  HolderStartMs = 60000;
+
+procedure CheckVmName(const Name: string);
+begin
+  if not TRegEx.IsMatch(Name, '^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$') then
+    raise EPuyvisor.Create(
+      Format(
+        '`%s` is not a name for a VM: use up to 32 of a-z, 0-9 and `-`, ' +
+            'with a letter at the start and no `-` at the end',
+        [Name]
+      )
+    );
+end;
+
+function VmDirectory(const Name: string): string;
+begin
+  Result := TPath.Combine(VmsDirectory, Name);
+end;
+
+function VmFile(const Name, FileName: string): string;
+begin
+  Result := TPath.Combine(VmDirectory(Name), FileName);
+end;
+
+function VmNames: TArray<string>;
+begin
+  var Names := TList<string>.Create;
+  try
+    if TDirectory.Exists(VmsDirectory) then
+      for var Path in TDirectory.GetDirectories(VmsDirectory) do
+        if TFile.Exists(TPath.Combine(Path, 'vm.json')) and
+            not TPath.GetFileName(Path).StartsWith('.') then
+          Names.Add(TPath.GetFileName(Path));
+    Names.Sort;
+    Result := Names.ToArray;
+  finally
+    Names.Free;
+  end;
+end;
+
+function LoadVm(const Name: string): TVmConfig;
+begin
+  CheckVmName(Name);
+  if not TFile.Exists(VmFile(Name, 'vm.json')) then
+    raise EPuyvisor.Create('there is no VM `' + Name + '`');
+  Result := TJson.Deserialize<TVmConfig>(TFile.ReadAllText(VmFile(Name, 'vm.json')));
+end;
+
+procedure SaveVm(const Vm: TVmConfig);
+begin
+  WriteFileAtomic(VmFile(Vm.Name, 'vm.json'), TJson.Serialize<TVmConfig>(Vm));
+end;
+
+function LockPath(const Name: string): string;
+begin
+  EnsurePrivateDirectory(LocksDirectory);
+  Result := TPath.Combine(LocksDirectory, 'vm-' + Name + '.lock');
+end;
+
+function LockVm(const Name: string): TFileLock;
+begin
+  // VmStatus takes the lock for a moment, so one try is not enough
+  var Path := LockPath(Name);
+  var Deadline := TInstant.Now.AddMillis(LockWaitMs);
+  while not TFileLock.TryAcquire(Path, Result) do
+  begin
+    if TInstant.Now > Deadline then
+      raise EPuyvisor.Create('the VM `' + Name + '` runs, or another command works on it');
+    Sleep(50);
+  end;
+end;
+
+function IsLocked(const Name: string): Boolean;
+begin
+  var Lock: TFileLock;
+  Result := not TFileLock.TryAcquireShared(LockPath(Name), Lock);
+  if not Result then
+    Lock.Release;
+end;
+
+function VmStatus(const Name: string): TVmStatus;
+begin
+  Result := Default(TVmStatus);
+  if not IsLocked(Name) then
+    Exit;
+  Result.State := TVmState.NotResponding;
+  try
+    var Reply := AskHolder(VmFile(Name, 'control.sock'), 'status');
+    case Reply.State of
+      'starting': Result.State := TVmState.Starting;
+      'stopping': Result.State := TVmState.Stopping;
+    else
+      Result.State := TVmState.Running;
+    end;
+    Result.Pid := Reply.Pid;
+    Result.Ssh.Host := Reply.SshHost;
+    Result.Ssh.Port := Reply.SshPort;
+    Result.StartedAt := Reply.StartedAt;
+  except
+    // It has just begun or is ending, or it hangs
+    on E: EInOutError do
+      Result.State := TVmState.NotResponding;
+    on E: ETimeoutError do
+      Result.State := TVmState.NotResponding;
+  end;
+end;
+
+function StateText(State: TVmState): string;
+begin
+  case State of
+    TVmState.Stopped: Result := 'stopped';
+    TVmState.Starting: Result := 'starting';
+    TVmState.Running: Result := 'running';
+    TVmState.Stopping: Result := 'stopping';
+  else
+    Result := 'busy';
+  end;
+end;
+
+procedure WritePrivateBytes(const Path: string; const Data: TBytes);
+begin
+  var Stream := TFile.CreateNew(Path, OwnerOnlyFile);
+  try
+    Stream.WriteBuffer(Data, Length(Data));
+  finally
+    Stream.Close;
+  end;
+end;
+
+procedure FillDirectory(
+  const Directory: string;
+  const Vm: TVmConfig;
+  const Source: TImageSource;
+  const Platform: IPlatform;
+  const ExtraKeys: TArray<string>
+);
+begin
+  var Setup := Default(TGuestSetup);
+  Setup.HostName := Vm.Name;
+  Setup.InstanceId := 'puyvisor-' + Vm.Name + '-' + TCryptoRandom.Token(8);
+
+  var KeyPath := TPath.Combine(Directory, 'id_ed25519');
+  GenerateKey(KeyPath, 'puyvisor');
+  Setup.AuthorizedKeys := [TFile.ReadAllText(KeyPath + '.pub').Trim] + ExtraKeys;
+
+  // Knowing the key of the guest beforehand, ssh can tell it from others at the first contact
+  var HostKeyPath := TPath.Combine(Directory, 'host_key');
+  GenerateKey(HostKeyPath, 'root@' + Vm.Name);
+  Setup.HostKeyPrivate := TFile.ReadAllText(HostKeyPath);
+  Setup.HostKeyPublic := TFile.ReadAllText(HostKeyPath + '.pub').Trim;
+  TFile.Delete(HostKeyPath);
+  TFile.Delete(HostKeyPath + '.pub');
+  WriteFileAtomic(
+    TPath.Combine(Directory, 'known_hosts'),
+    HostAlias(Vm.Name) + ' ' + Setup.HostKeyPublic + #10
+  );
+
+  WritePrivateBytes(TPath.Combine(Directory, 'seed.iso'), SeedImage(Setup));
+
+  var DiskPath := TPath.Combine(Directory, 'disk.img');
+  CopyImageVerified(Source, DiskPath);
+  Platform.PrepareDisk(DiskPath, Vm.DiskGiB);
+  WriteFileAtomic(TPath.Combine(Directory, 'vm.json'), TJson.Serialize<TVmConfig>(Vm));
+end;
+
+function WaitUntilStopped(const Name: string; Seconds: Integer): Boolean;
+begin
+  var Deadline := TInstant.Now.AddSeconds(Seconds);
+  while IsLocked(Name) do
+  begin
+    if TInstant.Now > Deadline then
+      Exit(False);
+    Sleep(200);
+  end;
+  Result := True;
+end;
+
+// What a killed `create` or `delete` leaves. Names of VMs have no dot, so these are none
+function DraftDirectory(const Name: string): string;
+begin
+  Result := TPath.Combine(VmsDirectory, '.' + Name + '.new');
+end;
+
+function TrashDirectory(const Name: string): string;
+begin
+  Result := TPath.Combine(VmsDirectory, '.' + Name + '.deleted');
+end;
+
+// Returns whether there was anything
+function Sweep(const Name: string): Boolean;
+begin
+  Result := False;
+  for var Path in [DraftDirectory(Name), TrashDirectory(Name)] do
+    if TDirectory.Exists(Path, False) then
+    begin
+      TDirectory.Delete(Path, True);
+      Result := True;
+    end;
+end;
+
+procedure CheckNewVm(const Name: string);
+begin
+  CheckVmName(Name);
+  // The longest of the sockets
+  var Path := VmFile(Name, 'control.sock');
+  if Length(TEncoding.UTF8.GetBytes(Path)) > MaxSocketPath then
+    raise EPuyvisor.Create(
+      'the path is too long for a socket: ' + Path + '; use a shorter name or PUYVISOR_HOME'
+    );
+  if TDirectory.Exists(VmDirectory(Name), False) then
+    raise EPuyvisor.Create('there is already a VM `' + Name + '`');
+end;
+
+procedure CreateVm(
+  const Vm: TVmConfig;
+  const Source: TImageSource;
+  const Platform: IPlatform;
+  const ExtraKeys: TArray<string>
+);
+begin
+  CheckNewVm(Vm.Name);
+  var Lock := LockVm(Vm.Name);
+  try
+    // Again, now that nobody else can make it
+    CheckNewVm(Vm.Name);
+    EnsurePrivateDirectory(VmsDirectory);
+    Sweep(Vm.Name);
+    // The VM gets its name when it is complete
+    var Draft := DraftDirectory(Vm.Name);
+    TDirectory.CreateNew(Draft, OwnerOnlyDirectory);
+    try
+      FillDirectory(Draft, Vm, Source, Platform, ExtraKeys);
+      TDirectory.Move(Draft, VmDirectory(Vm.Name));
+    except
+      Sweep(Vm.Name);
+      raise;
+    end;
+  finally
+    Lock.Release;
+  end;
+end;
+
+procedure RecordHolder(const Name: string);
+begin
+  var Holder := Default(THolderRecord);
+  Holder.Pid := Integer(GetProcessId);
+  Holder.StartId := TProcesses.Open(GetProcessId).StartId;
+  WriteFileAtomic(VmFile(Name, 'holder.json'), TJson.Serialize<THolderRecord>(Holder));
+end;
+
+procedure StartHolder(const Name: string);
+begin
+  // It has the lines of the earlier runs, too: another holder may be writing to it right now
+  var LogPath := VmFile(Name, 'holder.log');
+  var LogStart: Int64 := 0;
+  if TFile.Exists(LogPath) then
+    LogStart := TFile.GetSize(LogPath);
+  var Holder := TCommand.CreateSelf
+      .Args(['run', Name])
+      .Env('PUYVISOR_HOME', DataDirectory)
+      .Dir('/')
+      .Stdin(TStdio.Null)
+      .Stdout(TStdio.FromFile(LogPath, True))
+      .Stderr(TStdio.ToStdout)
+      .NewProcessGroup
+      .Spawn;
+  var Deadline := TInstant.Now.AddMillis(HolderStartMs);
+  while True do
+  begin
+    var Status: TExitStatus;
+    if Holder.TryWait(Status) then
+    begin
+      var Log := TFile.ReadAllBytes(LogPath)[LogStart..];
+      raise EPuyvisor.Create(
+        Format(
+          'the VM did not start (%s): %s',
+          [Status.ToString, PlainText(TEncoding.UTF8.GetString(Log)).Trim]
+        )
+      );
+    end;
+    // Of the holder that this started, not of one that is about to end
+    var Vm := VmStatus(Name);
+    if (Vm.State = TVmState.Running) and (Vm.Pid = Integer(Holder.Pid)) then
+      Exit;
+    if TInstant.Now > Deadline then
+      raise EPuyvisor.Create('the VM does not start; see ' + LogPath);
+    Sleep(100);
+  end;
+end;
+
+procedure TellHolder(const Name, Command: string);
+begin
+  try
+    var Reply := AskHolder(VmFile(Name, 'control.sock'), Command);
+    if not Reply.Ok then
+      raise EPuyvisor.Create(Reply.Error);
+  except
+    on E: EInOutError do
+      if not WaitUntilStopped(Name, 1) then
+        raise EPuyvisor.Create(
+          Format(
+            'the VM `%s` does not answer (%s); try again, or `puyvisor kill %s`',
+            [Name, E.Message, Name]
+          )
+        );
+    on E: ETimeoutError do
+      raise EPuyvisor.Create(
+        Format('the VM `%s` does not answer; `puyvisor kill %s` ends it', [Name, Name])
+      );
+  end;
+end;
+
+procedure KillVm(const Name: string);
+begin
+  try
+    if not AskHolder(VmFile(Name, 'control.sock'), 'kill').Ok then
+      raise EPuyvisor.Create('the VM `' + Name + '` refused to end');
+    Exit;
+  except
+    on E: EInOutError do
+      if WaitUntilStopped(Name, 1) then
+        Exit;
+    on E: ETimeoutError do
+      Note(Name + ' does not answer');
+  end;
+  // QEMU ends with the holder. Its start tells it from a later process with the same number
+  var Path := VmFile(Name, 'holder.json');
+  var Process: TProcess := nil;
+  if TFile.Exists(Path) then
+  begin
+    var Holder := TJson.Deserialize<THolderRecord>(TFile.ReadAllText(Path));
+    if TProcesses.TryOpen(Holder.Pid, Holder.StartId, Process) then
+    begin
+      Note('killing its process ' + Holder.Pid.ToString);
+      Process.Kill;
+    end;
+  end;
+end;
+
+procedure DeleteVm(const Name: string);
+begin
+  CheckVmName(Name);
+  var Lock := LockVm(Name);
+  try
+    var Found := Sweep(Name);
+    if TDirectory.Exists(VmDirectory(Name), False) then
+    begin
+      // From here on there is no such VM, even if deleting it is cut short
+      TDirectory.Move(VmDirectory(Name), TrashDirectory(Name));
+      Sweep(Name);
+      Found := True;
+    end;
+    if not Found then
+      raise EPuyvisor.Create('there is no VM `' + Name + '`');
+  finally
+    Lock.Release;
+  end;
+end;
+
+end.

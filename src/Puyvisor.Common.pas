@@ -38,6 +38,9 @@ procedure DeleteIfExists(const Path: string);
 // One argument for a POSIX shell
 function ShellQuote(const S: string): string;
 
+// Text from a guest or another program, without what would control a terminal
+function PlainText(const S: string): string;
+
 // Progress and notes go to the standard error, results to the standard output
 procedure Note(const S: string);
 
@@ -45,7 +48,8 @@ implementation
 
 uses
   Puy.Crypto,
-  System.IOUtils;
+  System.IOUtils,
+  System.RegularExpressions;
 
 function DataDirectory: string;
 begin
@@ -124,6 +128,13 @@ end;
 function ShellQuote(const S: string): string;
 begin
   Result := '''' + S.Replace('''', '''\''''') + '''';
+end;
+
+function PlainText(const S: string): string;
+begin
+  // Whole sequences first, so that no `[0m` stays, and then every control character alone
+  var Text := TRegEx.Replace(S, '\x1B\[[\x20-\x3F]*[\x40-\x7E]', '');
+  Result := TRegEx.Replace(Text, '[\x00-\x08\x0B-\x1F\x7F-\x{9F}]', '');
 end;
 
 procedure Note(const S: string);

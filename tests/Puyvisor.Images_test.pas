@@ -62,7 +62,7 @@ begin
   );
 end;
 
-// One test, as the environment belongs to all the tests of a worker
+// One test, as each step builds on the one before
 [Test]
 procedure KeepsTheStoreRight;
 begin
@@ -103,7 +103,7 @@ begin
     // A broken record is none
     TFile.WriteAllText(RecordFile, '');
     var Stored: TStoredImage;
-    Assert(not TryGetStoredImage(Source.Id, Stored));
+    Assert(not TryGetStoredImage(Source.Id, Stored) and (Stored.Hash = ''));
 
     TFile.WriteAllText(ImagePath(Source.Id) + '.part', 'x');
     RemoveImage(Source.Id);

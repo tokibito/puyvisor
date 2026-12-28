@@ -1,0 +1,67 @@
+// What differs from one host OS to the next. Everything outside the implementations of these
+// interfaces works the same everywhere
+unit Puyvisor.Platform;
+
+interface
+
+uses
+  Puy.Tasks;
+
+type
+  TMachineSpec = record
+    Name: string;
+    Arch: string;
+    Cpus: Integer;
+    MemoryMiB: Integer;
+    // The directory of the VM: disk, logs and sockets
+    Directory: string;
+    DiskPath: string;
+    // The ISO image for cloud-init
+    SeedPath: string;
+    ConsolePath: string;
+    // The port of the last time, 0 for none. A platform with ports of its own ignores it
+    PreferredSshPort: Integer;
+  end;
+
+  TSshEndpoint = record
+    Host: string;
+    Port: Integer;
+  end;
+
+  // A running VM. It ends with the process that started it
+  IMachine = interface
+    // Presses the power button. The guest may ignore it
+    procedure RequestStop;
+    // Cuts the power
+    procedure Kill;
+    // Waits for the end: empty when the guest or `Kill` ended the VM, else what went wrong
+    function Exited: IFuture<string>;
+    function SshEndpoint: TSshEndpoint;
+  end;
+
+  THostCheck = record
+    Title: string;
+    Ok: Boolean;
+    // What was found, or how to repair it
+    Detail: string;
+    constructor Create(const ATitle: string; AOk: Boolean; const ADetail: string);
+  end;
+
+  IPlatform = interface
+    function CheckHost: TArray<THostCheck>;
+    // Makes the disk of a VM from the copy of a cloud image at Path, in place
+    procedure PrepareDisk(const Path: string; SizeGiB: Integer);
+    // Returns once the VM runs, not when the guest is up
+    function StartMachine(const Spec: TMachineSpec): IMachine;
+  end;
+
+implementation
+
+constructor THostCheck.Create(const ATitle: string; AOk: Boolean; const ADetail: string);
+begin
+  Title := ATitle;
+  Ok := AOk;
+  Detail := ADetail;
+end;
+
+end.
