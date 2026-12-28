@@ -62,7 +62,7 @@ begin
   );
 end;
 
-// One test, as the environment belongs to all the tests of a worker
+// One test, as each step builds on the one before
 [Test]
 procedure KeepsTheStoreRight;
 begin

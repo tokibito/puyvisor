@@ -39,4 +39,13 @@ begin
   end;
 end;
 
+[Test]
+procedure RemovesWhatControlsATerminal;
+begin
+  Assert(PlainText('a'#27'[1;32mb'#27'[0m'#9'c'#13#10'日本') = 'ab'#9'c'#10'日本');
+  Assert(PlainText(#27']0;title'#7'x') = ']0;titlex');
+  // One removal must not make a new control character
+  Assert(PlainText(#$9B'2J'#0#$9B'x') = '2Jx');
+end;
+
 end.

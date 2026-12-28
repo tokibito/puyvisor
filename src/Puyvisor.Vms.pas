@@ -23,7 +23,7 @@ type
     CreatedAt: string;
   end;
 
-  TVmState = (Stopped, Running, Stopping, NotResponding);
+  TVmState = (Stopped, Starting, Running, Stopping, NotResponding);
 
   TVmStatus = record
     State: TVmState;
@@ -34,6 +34,8 @@ type
 
 // Raises unless Name can be a host name and a part of a path
 procedure CheckVmName(const Name: string);
+// Raises unless a new VM can get Name
+procedure CheckNewVm(const Name: string);
 function VmDirectory(const Name: string): string;
 function VmFile(const Name, FileName: string): string;
 function VmNames: TArray<string>;
@@ -57,8 +59,12 @@ procedure CreateVm(
 
 // Starts the holder on its own and returns when the VM runs
 procedure StartHolder(const Name: string);
-// Sends `stop` or `kill`
+// Sends `stop` or `kill`. It is no error when the VM ends meanwhile
 procedure TellHolder(const Name, Command: string);
+// Cuts the power, even if the holder does not answer any more
+procedure KillVm(const Name: string);
+// For the holder, which has the lock: lets KillVm find it
+procedure RecordHolder(const Name: string);
 // False when the time is over
 function WaitUntilStopped(const Name: string; Seconds: Integer): Boolean;
 procedure DeleteVm(const Name: string);
@@ -68,7 +74,7 @@ implementation
 uses
   Puy.Crypto,
   Puy.Json,
-  Puy.Net.Sockets,
+  Puy.OS,
   Puy.Process,
   Puy.Tasks,
   Puyvisor.CloudInit,
@@ -80,7 +86,16 @@ uses
   System.RegularExpressions,
   System.SysUtils;
 
+type
+  // `holder.json`
+  THolderRecord = record
+    Pid: Integer;
+    StartId: string;
+  end;
+
 const
+  // sun_path has 108 bytes with the zero at its end
+  MaxSocketPath = 107;
   LockWaitMs = 3000;
   HolderStartMs = 60000;
 
@@ -170,16 +185,18 @@ begin
   Result.State := TVmState.NotResponding;
   try
     var Reply := AskHolder(VmFile(Name, 'control.sock'), 'status');
-    if Reply.State = 'stopping' then
-      Result.State := TVmState.Stopping
+    case Reply.State of
+      'starting': Result.State := TVmState.Starting;
+      'stopping': Result.State := TVmState.Stopping;
     else
       Result.State := TVmState.Running;
+    end;
     Result.Pid := Reply.Pid;
     Result.Ssh.Host := Reply.SshHost;
     Result.Ssh.Port := Reply.SshPort;
     Result.StartedAt := Reply.StartedAt;
   except
-    // It is starting or ending, or it hangs
+    // It has just begun or is ending, or it hangs
     on E: EInOutError do
       Result.State := TVmState.NotResponding;
     on E: ETimeoutError do
@@ -191,6 +208,7 @@ function StateText(State: TVmState): string;
 begin
   case State of
     TVmState.Stopped: Result := 'stopped';
+    TVmState.Starting: Result := 'starting';
     TVmState.Running: Result := 'running';
     TVmState.Stopping: Result := 'stopping';
   else
@@ -244,75 +262,6 @@ begin
   WriteFileAtomic(TPath.Combine(Directory, 'vm.json'), TJson.Serialize<TVmConfig>(Vm));
 end;
 
-procedure CreateVm(
-  const Vm: TVmConfig;
-  const Source: TImageSource;
-  const Platform: IPlatform;
-  const ExtraKeys: TArray<string>
-);
-begin
-  CheckVmName(Vm.Name);
-  var Lock := LockVm(Vm.Name);
-  try
-    if TDirectory.Exists(VmDirectory(Vm.Name), False) then
-      raise EPuyvisor.Create('there is already a VM `' + Vm.Name + '`');
-    EnsurePrivateDirectory(VmsDirectory);
-    // The VM gets its name when it is complete
-    var Draft := TPath.Combine(VmsDirectory, '.' + Vm.Name + '.new');
-    if TDirectory.Exists(Draft) then
-      TDirectory.Delete(Draft, True);
-    TDirectory.CreateNew(Draft, OwnerOnlyDirectory);
-    try
-      FillDirectory(Draft, Vm, Source, Platform, ExtraKeys);
-      TDirectory.Move(Draft, VmDirectory(Vm.Name));
-    except
-      if TDirectory.Exists(Draft) then
-        TDirectory.Delete(Draft, True);
-      raise;
-    end;
-  finally
-    Lock.Release;
-  end;
-end;
-
-procedure StartHolder(const Name: string);
-begin
-  var LogPath := VmFile(Name, 'holder.log');
-  var Holder := TCommand.CreateSelf
-      .Args(['run', Name])
-      .Env('PUYVISOR_HOME', DataDirectory)
-      .Dir('/')
-      .Stdin(TStdio.Null)
-      .Stdout(TStdio.FromFile(LogPath))
-      .Stderr(TStdio.ToStdout)
-      .NewProcessGroup
-      .Spawn;
-  var Deadline := TInstant.Now.AddMillis(HolderStartMs);
-  while True do
-  begin
-    var Status: TExitStatus;
-    if Holder.TryWait(Status) then
-      raise EPuyvisor.Create(
-        Format(
-          'the VM did not start (%s): %s',
-          [Status.ToString, TFile.ReadAllText(LogPath).Trim]
-        )
-      );
-    if VmStatus(Name).State = TVmState.Running then
-      Exit;
-    if TInstant.Now > Deadline then
-      raise EPuyvisor.Create('the VM does not start; see ' + LogPath);
-    Sleep(100);
-  end;
-end;
-
-procedure TellHolder(const Name, Command: string);
-begin
-  var Reply := AskHolder(VmFile(Name, 'control.sock'), Command);
-  if not Reply.Ok then
-    raise EPuyvisor.Create(Reply.Error);
-end;
-
 function WaitUntilStopped(const Name: string; Seconds: Integer): Boolean;
 begin
   var Deadline := TInstant.Now.AddSeconds(Seconds);
@@ -325,14 +274,183 @@ begin
   Result := True;
 end;
 
+// What a killed `create` or `delete` leaves. Names of VMs have no dot, so these are none
+function DraftDirectory(const Name: string): string;
+begin
+  Result := TPath.Combine(VmsDirectory, '.' + Name + '.new');
+end;
+
+function TrashDirectory(const Name: string): string;
+begin
+  Result := TPath.Combine(VmsDirectory, '.' + Name + '.deleted');
+end;
+
+// Returns whether there was anything
+function Sweep(const Name: string): Boolean;
+begin
+  Result := False;
+  for var Path in [DraftDirectory(Name), TrashDirectory(Name)] do
+    if TDirectory.Exists(Path, False) then
+    begin
+      TDirectory.Delete(Path, True);
+      Result := True;
+    end;
+end;
+
+procedure CheckNewVm(const Name: string);
+begin
+  CheckVmName(Name);
+  // The longest of the sockets
+  var Path := VmFile(Name, 'control.sock');
+  if Length(TEncoding.UTF8.GetBytes(Path)) > MaxSocketPath then
+    raise EPuyvisor.Create(
+      'the path is too long for a socket: ' + Path + '; use a shorter name or PUYVISOR_HOME'
+    );
+  if TDirectory.Exists(VmDirectory(Name), False) then
+    raise EPuyvisor.Create('there is already a VM `' + Name + '`');
+end;
+
+procedure CreateVm(
+  const Vm: TVmConfig;
+  const Source: TImageSource;
+  const Platform: IPlatform;
+  const ExtraKeys: TArray<string>
+);
+begin
+  CheckNewVm(Vm.Name);
+  var Lock := LockVm(Vm.Name);
+  try
+    // Again, now that nobody else can make it
+    CheckNewVm(Vm.Name);
+    EnsurePrivateDirectory(VmsDirectory);
+    Sweep(Vm.Name);
+    // The VM gets its name when it is complete
+    var Draft := DraftDirectory(Vm.Name);
+    TDirectory.CreateNew(Draft, OwnerOnlyDirectory);
+    try
+      FillDirectory(Draft, Vm, Source, Platform, ExtraKeys);
+      TDirectory.Move(Draft, VmDirectory(Vm.Name));
+    except
+      Sweep(Vm.Name);
+      raise;
+    end;
+  finally
+    Lock.Release;
+  end;
+end;
+
+procedure RecordHolder(const Name: string);
+begin
+  var Holder := Default(THolderRecord);
+  Holder.Pid := Integer(GetProcessId);
+  Holder.StartId := TProcesses.Open(GetProcessId).StartId;
+  WriteFileAtomic(VmFile(Name, 'holder.json'), TJson.Serialize<THolderRecord>(Holder));
+end;
+
+procedure StartHolder(const Name: string);
+begin
+  // It has the lines of the earlier runs, too: another holder may be writing to it right now
+  var LogPath := VmFile(Name, 'holder.log');
+  var LogStart: Int64 := 0;
+  if TFile.Exists(LogPath) then
+    LogStart := TFile.GetSize(LogPath);
+  var Holder := TCommand.CreateSelf
+      .Args(['run', Name])
+      .Env('PUYVISOR_HOME', DataDirectory)
+      .Dir('/')
+      .Stdin(TStdio.Null)
+      .Stdout(TStdio.FromFile(LogPath, True))
+      .Stderr(TStdio.ToStdout)
+      .NewProcessGroup
+      .Spawn;
+  var Deadline := TInstant.Now.AddMillis(HolderStartMs);
+  while True do
+  begin
+    var Status: TExitStatus;
+    if Holder.TryWait(Status) then
+    begin
+      var Log := TFile.ReadAllBytes(LogPath)[LogStart..];
+      raise EPuyvisor.Create(
+        Format(
+          'the VM did not start (%s): %s',
+          [Status.ToString, PlainText(TEncoding.UTF8.GetString(Log)).Trim]
+        )
+      );
+    end;
+    // Of the holder that this started, not of one that is about to end
+    var Vm := VmStatus(Name);
+    if (Vm.State = TVmState.Running) and (Vm.Pid = Integer(Holder.Pid)) then
+      Exit;
+    if TInstant.Now > Deadline then
+      raise EPuyvisor.Create('the VM does not start; see ' + LogPath);
+    Sleep(100);
+  end;
+end;
+
+procedure TellHolder(const Name, Command: string);
+begin
+  try
+    var Reply := AskHolder(VmFile(Name, 'control.sock'), Command);
+    if not Reply.Ok then
+      raise EPuyvisor.Create(Reply.Error);
+  except
+    on E: EInOutError do
+      if not WaitUntilStopped(Name, 1) then
+        raise EPuyvisor.Create(
+          Format(
+            'the VM `%s` does not answer (%s); try again, or `puyvisor kill %s`',
+            [Name, E.Message, Name]
+          )
+        );
+    on E: ETimeoutError do
+      raise EPuyvisor.Create(
+        Format('the VM `%s` does not answer; `puyvisor kill %s` ends it', [Name, Name])
+      );
+  end;
+end;
+
+procedure KillVm(const Name: string);
+begin
+  try
+    if not AskHolder(VmFile(Name, 'control.sock'), 'kill').Ok then
+      raise EPuyvisor.Create('the VM `' + Name + '` refused to end');
+    Exit;
+  except
+    on E: EInOutError do
+      if WaitUntilStopped(Name, 1) then
+        Exit;
+    on E: ETimeoutError do
+      Note(Name + ' does not answer');
+  end;
+  // QEMU ends with the holder. Its start tells it from a later process with the same number
+  var Path := VmFile(Name, 'holder.json');
+  var Process: TProcess := nil;
+  if TFile.Exists(Path) then
+  begin
+    var Holder := TJson.Deserialize<THolderRecord>(TFile.ReadAllText(Path));
+    if TProcesses.TryOpen(Holder.Pid, Holder.StartId, Process) then
+    begin
+      Note('killing its process ' + Holder.Pid.ToString);
+      Process.Kill;
+    end;
+  end;
+end;
+
 procedure DeleteVm(const Name: string);
 begin
   CheckVmName(Name);
   var Lock := LockVm(Name);
   try
-    if not TDirectory.Exists(VmDirectory(Name), False) then
+    var Found := Sweep(Name);
+    if TDirectory.Exists(VmDirectory(Name), False) then
+    begin
+      // From here on there is no such VM, even if deleting it is cut short
+      TDirectory.Move(VmDirectory(Name), TrashDirectory(Name));
+      Sweep(Name);
+      Found := True;
+    end;
+    if not Found then
       raise EPuyvisor.Create('there is no VM `' + Name + '`');
-    TDirectory.Delete(VmDirectory(Name), True);
   finally
     Lock.Release;
   end;

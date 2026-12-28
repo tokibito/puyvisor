@@ -55,10 +55,17 @@ begin
           [Seconds, LastError, Name]
         )
       );
-    if VmStatus(Name).State = TVmState.Stopped then
+    var State := VmStatus(Name).State;
+    if State = TVmState.Stopped then
       raise EPuyvisor.Create(
         Format('the VM ended before the guest was ready; see `puyvisor logs %s`', [Name])
       );
+    if not (State in [TVmState.Running, TVmState.Stopping]) then
+    begin
+      LastError := 'the VM is ' + StateText(State);
+      Sleep(500);
+      Continue;
+    end;
     try
       var Command := GuestCommand(Name, Check).Stdin(TStdio.Null);
       var Output := TTask.WithTimeout<TProcessOutput>(
@@ -68,7 +75,7 @@ begin
           Result := Command.Output(False);
         end
       );
-      var Text := Output.StdoutText.Trim;
+      var Text := PlainText(Output.StdoutText).Trim;
       if Output.Status.Success then
         Exit;
       if Output.Status.Code = CloudInitDegraded then
@@ -78,7 +85,7 @@ begin
       end;
       if (Output.Status.Kind = TExitKind.Exited) and (Output.Status.Code <> SshFailed) then
         raise EPuyvisor.Create('cloud-init failed in the guest:'#10 + Text);
-      LastError := Output.StderrText.Trim;
+      LastError := PlainText(Output.StderrText).Trim;
     except
       on E: ETimeoutError do
         LastError := 'cloud-init still runs';

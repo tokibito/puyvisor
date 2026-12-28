@@ -1,0 +1,54 @@
+#!/bin/bash
+# Runs real VMs on KVM, one for each image at the same time. Uses a new data directory, with
+# only the downloaded images taken from $PUYVISOR_E2E_IMAGES if that is set, and deletes it.
+# Usage: tests/e2e.sh [IMAGE...]
+set -eu
+cd "$(dirname "$0")/.."
+mkdir -p dist
+puy build puyvisor -o dist/puyvisor-e2e >/dev/null
+P=$PWD/dist/puyvisor-e2e
+export PUYVISOR_HOME
+PUYVISOR_HOME=$(mktemp -d "$HOME/.puyvisor-e2e.XXXXXX")
+trap 'for n in $("$P" list | tail -n +2 | cut -d" " -f1); do "$P" delete --force "$n"; done; rm -rf "$PUYVISOR_HOME"' EXIT
+if [ -n "${PUYVISOR_E2E_IMAGES:-}" ]; then
+  mkdir -m 700 "$PUYVISOR_HOME/images"
+  cp "$PUYVISOR_E2E_IMAGES"/*.img "$PUYVISOR_E2E_IMAGES"/*.json "$PUYVISOR_HOME/images/"
+fi
+
+expect() { # DESCRIPTION EXPECTED ACTUAL
+  if [ "$2" = "$3" ]; then echo "ok    $vm: $1"; else echo "FAIL  $vm: $1: expected '$2', got '$3'"; exit 1; fi
+}
+state() { "$P" status "$vm" | sed -n 's/^state: *//p'; }
+
+check() (
+  set -eu
+  vm=e2e-$(echo "$1" | tr -d .)
+  "$P" create "$vm" --image "$1" --memory 1024 --disk 8 >/dev/null
+  expect 'runs after create' running "$(state)"
+  expect 'cloud-init is done' 'status: done' "$("$P" ssh "$vm" -- cloud-init status)"
+  expect 'has its name' "$vm" "$("$P" ssh "$vm" -- hostname)"
+  expect 'passes the exit code on' 7 "$("$P" ssh "$vm" -- exit 7 || echo $?)"
+  "$P" ssh "$vm" -- 'echo kept > file; sync'
+  expect 'is not deleted while it runs' refused "$("$P" delete "$vm" 2>/dev/null || echo refused)"
+  "$P" stop "$vm" >/dev/null
+  expect 'stops' stopped "$(state)"
+  "$P" start "$vm" >/dev/null
+  expect 'keeps its disk' kept "$("$P" ssh "$vm" -- cat file)"
+  holder=$("$P" status "$vm" | sed -n 's/^holder: *process //p')
+  kill -9 "$holder"
+  sleep 1
+  expect 'ends with its holder' stopped "$(state)"
+  expect 'leaves no QEMU' 0 "$(pgrep -fc "^qemu-system-x86_64 -name $vm " || true)"
+  "$P" start --no-wait "$vm" >/dev/null
+  "$P" kill "$vm" >/dev/null
+  expect 'is killed' stopped "$(state)"
+  "$P" delete "$vm" >/dev/null
+  expect 'is deleted' gone "$("$P" status "$vm" 2>/dev/null || echo gone)"
+)
+
+[ $# -gt 0 ] || set -- debian-13 ubuntu-24.04
+jobs=()
+for image in "$@"; do check "$image" & jobs+=($!); done
+result=0
+for job in "${jobs[@]}"; do wait "$job" || result=1; done
+exit $result

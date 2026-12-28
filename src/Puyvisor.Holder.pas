@@ -34,27 +34,57 @@ const
 type
   THolder = class(TRefObject)
   private
+    // nil while the VM starts
     FMachine: IMachine;
     FStopping: Boolean;
+    FKilling: Boolean;
     FStartedAt: string;
+    procedure PressButton;
   public
-    constructor Create(const AMachine: IMachine);
+    constructor Create;
+    // The VM runs. Does what was asked for in the meantime
+    procedure Attach(const AMachine: IMachine);
     procedure BeginStop;
+    procedure Kill;
     function Handle(const Request: TControlRequest): TControlReply;
   end;
 
-constructor THolder.Create(const AMachine: IMachine);
+constructor THolder.Create;
+begin
+  FStartedAt := TInstant.FromUnixSeconds(TInstant.Now.ToUnixSeconds).ToString;
+end;
+
+procedure THolder.Attach(const AMachine: IMachine);
 begin
   FMachine := AMachine;
-  FStartedAt := TInstant.FromUnixSeconds(TInstant.Now.ToUnixSeconds).ToString;
+  if FKilling then
+    FMachine.Kill
+  else if FStopping then
+    PressButton;
+end;
+
+procedure THolder.Kill;
+begin
+  if FKilling then
+    Exit;
+  Note('killing');
+  FKilling := True;
+  if FMachine <> nil then
+    FMachine.Kill;
 end;
 
 procedure THolder.BeginStop;
 begin
   if FStopping then
     Exit;
-  FStopping := True;
   Note('stopping');
+  FStopping := True;
+  if FMachine <> nil then
+    PressButton;
+end;
+
+procedure THolder.PressButton;
+begin
   TTask.Detached(
     procedure
     begin
@@ -85,21 +115,25 @@ begin
     begin
     end;
     'stop': BeginStop;
-    'kill':
-    begin
-      Note('killing');
-      FMachine.Kill;
-    end;
+    'kill': Kill;
   else
     Result.Error := 'unknown command `' + Request.Command + '`';
     Exit;
   end;
   Result.Ok := True;
-  Result.State := IfThen(FStopping, 'stopping', 'running');
   Result.Pid := Integer(GetProcessId);
-  Result.SshHost := FMachine.SshEndpoint.Host;
-  Result.SshPort := FMachine.SshEndpoint.Port;
   Result.StartedAt := FStartedAt;
+  if FMachine <> nil then
+  begin
+    Result.SshHost := FMachine.SshEndpoint.Host;
+    Result.SshPort := FMachine.SshEndpoint.Port;
+  end;
+  if FStopping or FKilling then
+    Result.State := 'stopping'
+  else if FMachine = nil then
+    Result.State := 'starting'
+  else
+    Result.State := 'running';
 end;
 
 // The console of the last run stays beside that of this one
@@ -133,16 +167,11 @@ begin
   try
     // Again, as somebody may have deleted it before
     Vm := LoadVm(Name);
+    RecordHolder(Name);
     var SocketPath := VmFile(Name, 'control.sock');
     DeleteIfExists(SocketPath);
-    RotateConsole(VmFile(Name, 'console.log'));
-    var Machine := Platform.StartMachine(MakeSpec(Vm));
-    if Vm.SshPort <> Machine.SshEndpoint.Port then
-    begin
-      Vm.SshPort := Machine.SshEndpoint.Port;
-      SaveVm(Vm);
-    end;
-    var Holder := THolder.Create(Machine);
+    var Holder := THolder.Create;
+    // Before the VM, so that one that hangs at its start can be stopped, too
     var Listener := TUnixListener.Listen(SocketPath);
     TFile.SetPermissions(SocketPath, OwnerOnlyFile);
     var Server := TTask.Detached(
@@ -159,10 +188,18 @@ begin
         Holder.BeginStop;
         TService.Stopping;
         Sleep(SignalGraceMs);
-        Note('the guest took too long to stop; killing it');
-        Machine.Kill;
+        Note('the guest took too long to stop');
+        Holder.Kill;
       end
     );
+    RotateConsole(VmFile(Name, 'console.log'));
+    var Machine := Platform.StartMachine(MakeSpec(Vm));
+    if Vm.SshPort <> Machine.SshEndpoint.Port then
+    begin
+      Vm.SshPort := Machine.SshEndpoint.Port;
+      SaveVm(Vm);
+    end;
+    Holder.Attach(Machine);
     Note(
       Format('%s runs, SSH at %s:%d', [Name, Machine.SshEndpoint.Host, Machine.SshEndpoint.Port])
     );

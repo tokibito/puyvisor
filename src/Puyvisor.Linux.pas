@@ -34,8 +34,6 @@ uses
 const
   KvmDevice = '/dev/kvm';
   StartTimeoutMs = 30000;
-  // sun_path has 108 bytes with the zero at its end
-  MaxSocketPath = 107;
 
 type
   TQemuMachine = class(TRefObject, IMachine)
@@ -219,8 +217,6 @@ begin
   if Problem <> '' then
     raise EPuyvisor.Create(Problem);
   var QmpPath := TPath.Combine(Spec.Directory, 'qmp.sock');
-  if Length(TEncoding.UTF8.GetBytes(QmpPath)) > MaxSocketPath then
-    raise EPuyvisor.Create('the path is too long for a socket: ' + QmpPath);
   var LogPath := TPath.Combine(Spec.Directory, 'qemu.log');
   // Another program can take the port between the check and the start
   for var Attempt := 1 to 5 do
@@ -252,7 +248,7 @@ begin
       end;
       Sleep(50);
     end;
-    var Log := TFile.ReadAllText(LogPath).Trim;
+    var Log := PlainText(TFile.ReadAllText(LogPath)).Trim;
     if not Log.Contains('host forwarding') then
       raise EPuyvisor.Create(Format('QEMU ended with %s: %s', [Status.ToString, Log]));
   end;
@@ -295,7 +291,7 @@ begin
         else
           Result := Format(
             'QEMU ended with %s: %s',
-            [Status.ToString, TFile.ReadAllText(FLogPath).Trim]
+            [Status.ToString, PlainText(TFile.ReadAllText(FLogPath)).Trim]
           );
       end
     );

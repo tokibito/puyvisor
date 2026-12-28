@@ -9,7 +9,6 @@ implementation
 
 uses
   Puy.CommandLine,
-  Puy.Console,
   Puy.Process,
   Puyvisor.Common,
   Puyvisor.Guest,
@@ -17,7 +16,6 @@ uses
   Puyvisor.Host,
   Puyvisor.Images,
   Puyvisor.Vms,
-  System.Classes,
   System.IOUtils,
   System.RegularExpressions,
   System.SysUtils;
@@ -240,9 +238,7 @@ begin
   Initial.Timeout := 600;
   var Options := Parse<TCreateOptions>('create', Args, Initial);
   Require(Options.Name, 'create', 'NAME');
-  CheckVmName(Options.Name);
-  if TDirectory.Exists(VmDirectory(Options.Name)) then
-    raise EPuyvisor.Create('there is already a VM `' + Options.Name + '`');
+  CheckNewVm(Options.Name);
   var Platform := HostPlatform;
   for var Check in Platform.CheckHost do
     if not Check.Ok then
@@ -283,29 +279,36 @@ begin
     )
   );
   for var Name in VmNames do
-  begin
-    var Vm := LoadVm(Name);
-    var Status := VmStatus(Name);
-    var Ssh := IfThen(
-      Status.Ssh.Port > 0,
-      Format('%s:%d', [Status.Ssh.Host, Status.Ssh.Port]),
-      '-'
-    );
-    WriteLn(
-      Format(
-        '%-32s %-9s %-13s %4d %5d MB %3d GB  %s',
-        [
-          Name,
-          StateText(Status.State),
-          Vm.Image,
-          Vm.Cpus,
-          Vm.MemoryMiB,
-          Vm.DiskGiB,
-          Ssh
-        ]
-      )
-    );
-  end;
+    try
+      var Vm := LoadVm(Name);
+      var Status := VmStatus(Name);
+      var Ssh := IfThen(
+        Status.Ssh.Port > 0,
+        Format('%s:%d', [Status.Ssh.Host, Status.Ssh.Port]),
+        '-'
+      );
+      WriteLn(
+        Format(
+          '%-32s %-9s %-13s %4d %5d MB %3d GB  %s',
+          [
+            Name,
+            StateText(Status.State),
+            Vm.Image,
+            Vm.Cpus,
+            Vm.MemoryMiB,
+            Vm.DiskGiB,
+            Ssh
+          ]
+        )
+      );
+    except
+      on E: ECanceledError do
+        raise;
+      // One broken VM does not hide the others; one that is gone by now is no VM
+      on E: Exception do
+        if TDirectory.Exists(VmDirectory(Name)) then
+          WriteLn(Format('%-32s %s', [Name, 'broken: ' + PlainText(E.Message)]));
+    end;
   Result := 0;
 end;
 
@@ -381,8 +384,9 @@ procedure KillAndWait(const Name: string);
 begin
   if VmStatus(Name).State = TVmState.Stopped then
     Exit;
-  TellHolder(Name, 'kill');
-  if not WaitUntilStopped(Name, 30) then
+  KillVm(Name);
+  // One that still starts ends when QEMU has answered
+  if not WaitUntilStopped(Name, 60) then
     raise EPuyvisor.Create(Name + ' does not end');
 end;
 
@@ -398,7 +402,8 @@ function Delete(const Args: TArray<string>): Integer;
 begin
   var Options := Parse<TDeleteOptions>('delete', Args, Default(TDeleteOptions));
   Require(Options.Name, 'delete', 'NAME');
-  LoadVm(Options.Name);
+  // Also for one whose `vm.json` is broken
+  CheckVmName(Options.Name);
   if Options.Force then
     KillAndWait(Options.Name);
   DeleteVm(Options.Name);
@@ -415,35 +420,6 @@ begin
   Result := 1; // not reached
 end;
 
-// The guest writes the console, so it must not control the terminal of the reader
-function WithoutControls(const Data: TBytes): TBytes;
-begin
-  Result := nil;
-  SetLength(Result, Length(Data));
-  var Count := 0;
-  var I := 0;
-  while I < Length(Data) do
-  begin
-    var B := Data[I];
-    Inc(I);
-    if (B = 27) and (I < Length(Data)) and (Data[I] = Ord('[')) then
-    begin
-      Inc(I);
-      while (I < Length(Data)) and (Data[I] in [$20..$3F]) do
-        Inc(I);
-      Inc(I);
-    end
-    else if (B = $C2) and (I < Length(Data)) and (Data[I] in [$80..$9F]) then
-      Inc(I)
-    else if (B = 9) or (B = 10) or ((B >= 32) and (B <> 127)) then
-    begin
-      Result[Count] := B;
-      Inc(Count);
-    end;
-  end;
-  SetLength(Result, Count);
-end;
-
 function Logs(const Args: TArray<string>): Integer;
 begin
   var Options := Parse<TLogsOptions>('logs', Args, Default(TLogsOptions));
@@ -452,8 +428,8 @@ begin
   var Path := VmFile(Options.Name, IfThen(Options.Holder, 'holder.log', 'console.log'));
   if not TFile.Exists(Path) then
     raise EPuyvisor.Create(Options.Name + ' has no log yet');
-  var Data := WithoutControls(TFile.ReadAllBytes(Path));
-  TConsole.Output.WriteBuffer(Data, Length(Data));
+  // The guest writes the console, so it must not control the terminal of the reader
+  WriteLn(PlainText(TEncoding.UTF8.GetString(TFile.ReadAllBytes(Path))).TrimRight);
   Result := 0;
 end;
 
