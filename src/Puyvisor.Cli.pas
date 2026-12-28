@@ -204,10 +204,12 @@ end;
 function Parse<T>(const Command: string; const Args: TArray<string>; const Initial: T): T;
 begin
   var Outcome: TCommandLineResult;
+  // Puy writes the name of the executable, and knows no commands
+  var Executable := TPath.GetFileNameWithoutExtension(ParamStr(0));
   if not TCommandLine.TryParse<T>(Args, Initial, Result, Outcome) then
     raise EUsage.Create(
-      Outcome.Text.Replace('Usage: puyvisor', 'Usage: puyvisor ' + Command)
-          .Replace('''puyvisor --help''', '''puyvisor ' + Command + ' --help'''),
+      Outcome.Text.Replace('Usage: ' + Executable + ' ', 'Usage: puyvisor ' + Command + ' ')
+          .Replace('''' + Executable + ' --help''', '''puyvisor ' + Command + ' --help'''),
       Outcome.ExitCode
     );
 end;

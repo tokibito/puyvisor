@@ -267,12 +267,16 @@ function TLinuxPlatform.Autostart(const VmName, ProgramPath, DataDirectory: stri
 const
   // The group: a user at the desktop may have /dev/kvm only while logged in.
   // `mixed`: the default would send SIGTERM to QEMU too, which cuts the power of the guest.
-  // The holder gives the guest 90 seconds, so systemd has to wait for longer
+  // The holder gives the guest 90 seconds, so systemd has to wait for longer.
+  // The condition and the limit end the restarts of a VM that is deleted or cannot start
   Template = '''
     [Unit]
     Description=puyvisor VM %0:s
     After=network.target
     RequiresMountsFor=%1:s
+    ConditionPathExists=%5:s
+    StartLimitIntervalSec=300
+    StartLimitBurst=5
 
     [Service]
     Type=notify
@@ -306,7 +310,9 @@ begin
       UnitQuote(DataDirectory),
       GetUserName,
       UnitQuote('PUYVISOR_HOME=' + DataDirectory),
-      UnitQuote(ProgramPath)
+      UnitQuote(ProgramPath),
+      // systemd takes this one as it is, without quotes
+      (DataDirectory + '/vms/' + VmName + '/vm.json').Replace('%', '%%')
     ]
   ) + #10;
   Result.Instructions := Format(

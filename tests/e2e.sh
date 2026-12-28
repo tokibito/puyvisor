@@ -9,7 +9,12 @@ puy build puyvisor -o dist/puyvisor-e2e >/dev/null
 P=$PWD/dist/puyvisor-e2e
 export PUYVISOR_HOME
 PUYVISOR_HOME=$(mktemp -d "$HOME/.puyvisor-e2e.XXXXXX")
-trap 'for n in $("$P" list | tail -n +2 | cut -d" " -f1); do "$P" delete --force "$n"; done; rm -rf "$PUYVISOR_HOME"' EXIT
+cleanup() {
+  left=
+  for n in $("$P" list | tail -n +2 | cut -d" " -f1); do "$P" delete --force "$n" || left="$left $n"; done
+  if [ -z "$left" ]; then rm -rf "$PUYVISOR_HOME"; else echo "could not delete$left in $PUYVISOR_HOME" >&2; fi
+}
+trap cleanup EXIT
 if [ -n "${PUYVISOR_E2E_IMAGES:-}" ]; then
   mkdir -m 700 "$PUYVISOR_HOME/images"
   cp "$PUYVISOR_E2E_IMAGES"/*.img "$PUYVISOR_E2E_IMAGES"/*.json "$PUYVISOR_HOME/images/"
