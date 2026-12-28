@@ -47,12 +47,23 @@ type
     constructor Create(const ATitle: string; AOk: Boolean; const ADetail: string);
   end;
 
+  // What starts a VM with the host
+  TAutostart = record
+    // Where the file belongs, and what is in it
+    Path: string;
+    Contents: string;
+    // How to install it, for the user to do
+    Instructions: string;
+  end;
+
   IPlatform = interface
     function CheckHost: TArray<THostCheck>;
     // Makes the disk of a VM from the copy of a cloud image at Path, in place
     procedure PrepareDisk(const Path: string; SizeGiB: Integer);
     // Returns once the VM runs, not when the guest is up
     function StartMachine(const Spec: TMachineSpec): IMachine;
+    // Only makes the text. ProgramPath and DataDirectory are absolute
+    function Autostart(const VmName, ProgramPath, DataDirectory: string): TAutostart;
   end;
 
 implementation

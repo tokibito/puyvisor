@@ -10,6 +10,7 @@ implementation
 uses
   Puy.CommandLine,
   Puy.Console,
+  Puy.OS,
   Puy.Process,
   Puyvisor.Common,
   Puyvisor.Guest,
@@ -113,6 +114,15 @@ type
     Holder: Boolean;
   end;
 
+  TAutostartOptions = record
+    [Positional]
+    Name: string;
+    [Short('o')]
+    [ValueName('FILE')]
+    [Help('write a file instead of the standard output')]
+    Output: string;
+  end;
+
   TRunnerInstallOptions = record
     [Positional]
     Name: string;
@@ -153,6 +163,7 @@ const
       delete NAME           Delete a VM with its disk
       ssh NAME [-- CMD]     Log in to the guest, or run a command there
       logs NAME             Show the serial console of the guest
+      autostart NAME        Print a unit of systemd that starts a VM with the host
       run NAME              Hold a VM in the foreground (for a service manager)
 
     Images:
@@ -469,6 +480,30 @@ begin
   Result := HoldVm(VmArgument('run', Args), HostPlatform);
 end;
 
+function Autostart(const Args: TArray<string>): Integer;
+begin
+  var Options := Parse<TAutostartOptions>('autostart', Args, Default(TAutostartOptions));
+  Require(Options.Name, 'autostart', 'NAME');
+  LoadVm(Options.Name);
+  var ProgramPath := GetExecutablePath;
+  if TPath.GetFileName(ProgramPath) = 'puy' then
+    raise EPuyvisor.Create('build puyvisor first: the unit needs the path of the executable');
+  var Unit_ := HostPlatform.Autostart(Options.Name, ProgramPath, DataDirectory);
+  var FileName := 'FILE';
+  if Options.Output = '' then
+    Write(Unit_.Contents)
+  else
+  begin
+    TFile.WriteAllText(Options.Output, Unit_.Contents);
+    FileName := ShellQuote(Options.Output);
+  end;
+  Note(
+    'Nothing is installed. To install it, stop the VM and run:'#10 +
+        Unit_.Instructions.Replace('FILE', FileName)
+  );
+  Result := 0;
+end;
+
 function RunnerInstall(const Args: TArray<string>): Integer;
 begin
   var Options := Parse<TRunnerInstallOptions>(
@@ -575,6 +610,7 @@ begin
     'ssh': Result := Ssh(Rest);
     'logs': Result := Logs(Rest);
     'run': Result := Run(Rest);
+    'autostart': Result := Autostart(Rest);
     'doctor': Result := Doctor(Rest);
     'runner install': Result := RunnerInstall(Rest);
     'runner register': Result := RunnerRegister(Rest);

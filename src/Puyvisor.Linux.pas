@@ -12,6 +12,7 @@ type
     function CheckHost: TArray<THostCheck>;
     procedure PrepareDisk(const Path: string; SizeGiB: Integer);
     function StartMachine(const Spec: TMachineSpec): IMachine;
+    function Autostart(const VmName, ProgramPath, DataDirectory: string): TAutostart;
   end;
 
 // The arguments of QEMU for a VM
@@ -23,6 +24,7 @@ implementation
 
 uses
   Puy.Net.Sockets,
+  Puy.OS,
   Puy.Process,
   Puy.Tasks,
   Puyvisor.Common,
@@ -253,6 +255,57 @@ begin
       raise EPuyvisor.Create(Format('QEMU ended with %s: %s', [Status.ToString, Log]));
   end;
   raise EPuyvisor.Create('there is no free port for SSH');
+end;
+
+// A quoted value of a unit file. systemd replaces `%h` and the like, and `$NAME` in commands
+function UnitQuote(const S: string): string;
+begin
+  Result := '"' + S.Replace('\', '\\').Replace('"', '\"').Replace('%', '%%') + '"';
+end;
+
+function TLinuxPlatform.Autostart(const VmName, ProgramPath, DataDirectory: string): TAutostart;
+const
+  // `mixed`: the default would send SIGTERM to QEMU too, which cuts the power of the guest.
+  // The holder gives the guest 90 seconds, so systemd has to wait for longer
+  Template = '''
+    [Unit]
+    Description=puyvisor VM %0:s
+    After=network.target
+    RequiresMountsFor=%1:s
+
+    [Service]
+    Type=notify
+    User=%2:s
+    Environment=%3:s
+    ExecStart=%4:s run %0:s
+    KillMode=mixed
+    TimeoutStartSec=60
+    TimeoutStopSec=120
+    Restart=on-failure
+    RestartSec=5
+
+    [Install]
+    WantedBy=multi-user.target
+    ''';
+begin
+  Result := Default(TAutostart);
+  var UnitName := 'puyvisor-' + VmName + '.service';
+  Result.Path := '/etc/systemd/system/' + UnitName;
+  Result.Contents := Format(
+    Template,
+    [
+      VmName,
+      UnitQuote(DataDirectory),
+      GetUserName,
+      UnitQuote('PUYVISOR_HOME=' + DataDirectory),
+      UnitQuote(ProgramPath).Replace('$', '$$')
+    ]
+  ) + #10;
+  Result.Instructions := Format(
+    'sudo install -m 644 FILE %s'#10'sudo systemctl daemon-reload'#10 +
+        'sudo systemctl enable --now %s',
+    [Result.Path, UnitName]
+  );
 end;
 
 constructor TQemuMachine.Create(

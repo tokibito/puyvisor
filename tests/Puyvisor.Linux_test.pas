@@ -27,4 +27,16 @@ begin
   Assert(Line.Contains('-qmp unix:/a,,b/qmp.sock,server=on,wait=off'));
 end;
 
+[Test]
+procedure WritesTheUnitOfSystemd;
+begin
+  var Platform: IPlatform := TLinuxPlatform.Create;
+  var Text := Platform.Autostart('web', '/opt/a b/$x/puyvisor', '/data/100%').Contents;
+  Assert(Text.StartsWith('[Unit]'#10));
+  Assert(Text.Contains(#10'ExecStart="/opt/a b/$$x/puyvisor" run web'#10));
+  Assert(Text.Contains(#10'Environment="PUYVISOR_HOME=/data/100%%"'#10));
+  Assert(Text.Contains(#10'KillMode=mixed'#10));
+  Assert(Text.EndsWith('WantedBy=multi-user.target'#10));
+end;
+
 end.
