@@ -1,0 +1,6 @@
+[package]
+name = "puyvisor"
+edition = "2027"
+
+[extensions]
+vz = { prebuilt = "ext/vz.puyext" }
