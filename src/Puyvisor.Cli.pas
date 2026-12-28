@@ -12,6 +12,7 @@ uses
   Puy.Console,
   Puy.OS,
   Puy.Process,
+  Puy.Serialization,
   Puyvisor.Common,
   Puyvisor.Guest,
   Puyvisor.Holder,
@@ -36,17 +37,20 @@ type
 
   TImageOptions = record
     [Positional]
+    [Required]
     [Help('image, such as debian-13')]
     Id: string;
   end;
 
   TVmOptions = record
     [Positional]
+    [Required]
     Name: string;
   end;
 
   TCreateOptions = record
     [Positional]
+    [Required]
     Name: string;
     [Help('image, see `puyvisor image list`')]
     Image: string;
@@ -74,6 +78,7 @@ type
 
   TStartOptions = record
     [Positional]
+    [Required]
     Name: string;
     [Help('do not wait for the guest')]
     NoWait: Boolean;
@@ -85,6 +90,7 @@ type
 
   TStopOptions = record
     [Positional]
+    [Required]
     Name: string;
     [Range(1, 86400)]
     [ValueName('SECONDS')]
@@ -94,6 +100,7 @@ type
 
   TDeleteOptions = record
     [Positional]
+    [Required]
     Name: string;
     [Help('kill the VM first if it runs')]
     Force: Boolean;
@@ -101,6 +108,7 @@ type
 
   TSshOptions = record
     [Positional]
+    [Required]
     Name: string;
     [AfterDoubleDash]
     [Help('command for the shell of the guest; none for a login')]
@@ -109,6 +117,7 @@ type
 
   TLogsOptions = record
     [Positional]
+    [Required]
     Name: string;
     [Help('show the log of the process that holds the VM instead')]
     Holder: Boolean;
@@ -116,6 +125,7 @@ type
 
   TAutostartOptions = record
     [Positional]
+    [Required]
     Name: string;
     [Short('o')]
     [ValueName('FILE')]
@@ -125,6 +135,7 @@ type
 
   TRunnerInstallOptions = record
     [Positional]
+    [Required]
     Name: string;
     [Help('version of the runner, such as 2.330.0 (none for the latest)')]
     RunnerVersion: string;
@@ -136,7 +147,9 @@ type
 
   TRunnerRegisterOptions = record
     [Positional]
+    [Required]
     Name: string;
+    [Required]
     [Help('https://github.com/OWNER/REPOSITORY or https://github.com/ORGANIZATION')]
     Url: string;
     [Help('name of the runner (none for that of the VM)')]
@@ -199,15 +212,6 @@ begin
     );
 end;
 
-procedure Require(const Value, Command, What: string);
-begin
-  if Value = '' then
-    raise EUsage.Create(
-      Format('error: %s is missing'#10'Try `puyvisor %s --help`.', [What, Command]),
-      2
-    );
-end;
-
 function ImageList(const Args: TArray<string>): Integer;
 begin
   Parse<TNoOptions>('image list', Args, Default(TNoOptions));
@@ -226,7 +230,6 @@ end;
 function ImagePull(const Args: TArray<string>): Integer;
 begin
   var Options := Parse<TImageOptions>('image pull', Args, Default(TImageOptions));
-  Require(Options.Id, 'image pull', 'ID');
   var Stored := PullImage(FindImage(Options.Id, HostArch));
   WriteLn(Format('%s %s %s', [Stored.Id, Stored.Algorithm, Stored.Hash]));
   Result := 0;
@@ -235,7 +238,6 @@ end;
 function ImageRemove(const Args: TArray<string>): Integer;
 begin
   var Options := Parse<TImageOptions>('image remove', Args, Default(TImageOptions));
-  Require(Options.Id, 'image remove', 'ID');
   RemoveImage(FindImage(Options.Id, HostArch).Id);
   WriteLn('removed ' + Options.Id);
   Result := 0;
@@ -279,7 +281,6 @@ begin
   Initial.Disk := 20;
   Initial.Timeout := 600;
   var Options := Parse<TCreateOptions>('create', Args, Initial);
-  Require(Options.Name, 'create', 'NAME');
   CheckNewVm(Options.Name);
   var Platform := HostPlatform;
   for var Check in Platform.CheckHost do
@@ -358,7 +359,6 @@ end;
 function VmArgument(const Command: string; const Args: TArray<string>): string;
 begin
   Result := Parse<TVmOptions>(Command, Args, Default(TVmOptions)).Name;
-  Require(Result, Command, 'NAME');
   LoadVm(Result);
 end;
 
@@ -388,7 +388,6 @@ begin
   var Initial := Default(TStartOptions);
   Initial.Timeout := 600;
   var Options := Parse<TStartOptions>('start', Args, Initial);
-  Require(Options.Name, 'start', 'NAME');
   LoadVm(Options.Name);
   if VmStatus(Options.Name).State = TVmState.Running then
   begin
@@ -405,7 +404,6 @@ begin
   var Initial := Default(TStopOptions);
   Initial.Timeout := 120;
   var Options := Parse<TStopOptions>('stop', Args, Initial);
-  Require(Options.Name, 'stop', 'NAME');
   LoadVm(Options.Name);
   if VmStatus(Options.Name).State <> TVmState.Stopped then
   begin
@@ -443,7 +441,6 @@ end;
 function Delete(const Args: TArray<string>): Integer;
 begin
   var Options := Parse<TDeleteOptions>('delete', Args, Default(TDeleteOptions));
-  Require(Options.Name, 'delete', 'NAME');
   // Also for one whose `vm.json` is broken
   CheckVmName(Options.Name);
   if Options.Force then
@@ -456,7 +453,6 @@ end;
 function Ssh(const Args: TArray<string>): Integer;
 begin
   var Options := Parse<TSshOptions>('ssh', Args, Default(TSshOptions));
-  Require(Options.Name, 'ssh', 'NAME');
   // As ssh does it: the words become one line for the shell of the guest
   GuestCommand(Options.Name, string.Join(' ', Options.Command), True).Exec;
   Result := 1; // not reached
@@ -465,7 +461,6 @@ end;
 function Logs(const Args: TArray<string>): Integer;
 begin
   var Options := Parse<TLogsOptions>('logs', Args, Default(TLogsOptions));
-  Require(Options.Name, 'logs', 'NAME');
   LoadVm(Options.Name);
   var Path := VmFile(Options.Name, IfThen(Options.Holder, 'holder.log', 'console.log'));
   if not TFile.Exists(Path) then
@@ -483,7 +478,6 @@ end;
 function Autostart(const Args: TArray<string>): Integer;
 begin
   var Options := Parse<TAutostartOptions>('autostart', Args, Default(TAutostartOptions));
-  Require(Options.Name, 'autostart', 'NAME');
   LoadVm(Options.Name);
   var ProgramPath := GetExecutablePath;
   if TPath.GetFileName(ProgramPath) = 'puy' then
@@ -511,7 +505,6 @@ begin
     Args,
     Default(TRunnerInstallOptions)
   );
-  Require(Options.Name, 'runner install', 'NAME');
   InstallRunner(Options.Name, Options.RunnerVersion, Options.Sudo, Options.Force);
   WriteLn(
     Format(
@@ -552,8 +545,6 @@ begin
     Args,
     Default(TRunnerRegisterOptions)
   );
-  Require(Options.Name, 'runner register', 'NAME');
-  Require(Options.Url, 'runner register', '--url');
   var Registration := Default(TRegistration);
   Registration.Url := Options.Url;
   Registration.RunnerName := Options.RunnerName;

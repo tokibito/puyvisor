@@ -257,7 +257,7 @@ begin
   raise EPuyvisor.Create('there is no free port for SSH');
 end;
 
-// A quoted value of a unit file. systemd replaces `%h` and the like, and `$NAME` in commands
+// A quoted value of a unit file. systemd replaces `%h` and the like
 function UnitQuote(const S: string): string;
 begin
   Result := '"' + S.Replace('\', '\\').Replace('"', '\"').Replace('%', '%%') + '"';
@@ -265,6 +265,7 @@ end;
 
 function TLinuxPlatform.Autostart(const VmName, ProgramPath, DataDirectory: string): TAutostart;
 const
+  // The group: a user at the desktop may have /dev/kvm only while logged in.
   // `mixed`: the default would send SIGTERM to QEMU too, which cuts the power of the guest.
   // The holder gives the guest 90 seconds, so systemd has to wait for longer
   Template = '''
@@ -276,6 +277,7 @@ const
     [Service]
     Type=notify
     User=%2:s
+    SupplementaryGroups=kvm
     Environment=%3:s
     ExecStart=%4:s run %0:s
     KillMode=mixed
@@ -288,6 +290,12 @@ const
     WantedBy=multi-user.target
     ''';
 begin
+  // systemd refuses these in the path of a program, however they are written
+  for var C in ProgramPath do
+    if C in ['''', '"', '\'] then
+      raise EPuyvisor.Create(
+        'systemd cannot start a program with a quote or `\` in its path: ' + ProgramPath
+      );
   Result := Default(TAutostart);
   var UnitName := 'puyvisor-' + VmName + '.service';
   Result.Path := '/etc/systemd/system/' + UnitName;
@@ -298,7 +306,7 @@ begin
       UnitQuote(DataDirectory),
       GetUserName,
       UnitQuote('PUYVISOR_HOME=' + DataDirectory),
-      UnitQuote(ProgramPath).Replace('$', '$$')
+      UnitQuote(ProgramPath)
     ]
   ) + #10;
   Result.Instructions := Format(
