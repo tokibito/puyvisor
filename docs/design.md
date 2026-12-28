@@ -50,9 +50,21 @@ systemd ─────────────同じ `run`───────
 - 同じ VM を二重に起動しないよう、`locks/vm-NAME.lock` を OS のファイルロックで持つ。
   プロセスが強制終了されても OS がロックを外すので、残骸の掃除は要らない
 - CLI との会話は `control.sock`（UNIX ソケット、1 行 1 件の JSON）。`status`、`stop`、`kill` の 3 つ。
-  つながらなければ、その VM は止まっている
+  古いソケットのファイルは、ロックを取った後に消してから待ち受ける
+- 動いているかどうかはロックで決める。ロックが空いていれば停止中、ロックされていてソケットにつながらなければ
+  「起動中か応答なし」。`delete` はロックを持ったまま消すので、使用中のディスクは消えない
 - SIGTERM と SIGINT を受けたら、`stop` と同じ正常な停止を始め、90 秒で終わらなければ強制停止する
   （systemd の停止とホストのシャットダウンのため）。CLI の `stop` は待つのをやめるだけで、強制停止はしない
+
+## 自動起動（systemd）
+
+`autostart NAME` は、システムのユニット（`/etc/systemd/system/puyvisor-NAME.service`）を出力する。
+登録に要る sudo のコマンドは標準エラーに出すだけで、実行しない。
+
+- `User=` は今のユーザー。`PUYVISOR_HOME` と実行ファイルは絶対パスで書く
+- `KillMode=mixed`: 既定では SIGTERM が QEMU にも届き、ゲストの電源がいきなり切れる
+- `TimeoutStopSec=120`: 保持プロセスの 90 秒より長くする
+- `Type=notify`: VM が動き出してから起動済みになる。`Restart=on-failure`: 正常に止めたものは上げ直さない
 
 ## OS ごとの違い
 
@@ -63,7 +75,8 @@ systemd ─────────────同じ `run`───────
 - `StartMachine`: VM を起動し、`IMachine` を返す
 - `AutostartFile`: 自動起動の設定ファイル（systemd / launchd / タスク スケジューラ）
 
-`IMachine` は `RequestStop`、`Kill`、`Exited`（終わりを待つ future）、`State` を持つ。macOS の拡張の
+`IMachine` は `RequestStop`、`Kill`、`Exited`（終わりを待つ future）、`SshEndpoint`（SSH の
+ホストとポート）を持つ。macOS の拡張の
 `TVzMachine` と同じ粒度にしてある。保持プロセス、イメージ、初期設定、runner、CLI は OS を知らない。
 
 ## 置き場所
@@ -74,11 +87,12 @@ systemd ─────────────同じ `run`───────
 images/ID.img, ID.json        照合済みのイメージと、そのハッシュ・取得元・日時
 runner/                       照合済みの runner のアーカイブ
 locks/                        ロック用の空ファイル（消さない）
-vms/NAME/vm.json              CPU、メモリ、SSH のポートなど
+vms/NAME/vm.json              CPU、メモリ、前回の SSH のポートなど
 vms/NAME/disk.qcow2           ディスク（イメージとは独立）
 vms/NAME/seed.iso             cloud-init の種
 vms/NAME/id_ed25519, known_hosts   この VM 専用の SSH の鍵と、ゲストのホスト鍵
 vms/NAME/console.log, holder.log   ゲストのコンソールと、保持プロセスの記録
+vms/NAME/control.sock, qmp.sock    動いている間だけあるソケット（パスは 107 バイトまでなので長さを確かめる）
 ```
 
 ## イメージの入手と検証
@@ -102,8 +116,12 @@ Puy で書き、読み取り専用のディスクとしてつなぐ。
 - ユーザー `puyvisor`（鍵だけでログイン、パスワードなしの sudo）、ホスト名、ディスクの拡張
 - SSH のパスワード認証と root のログインは無効
 - ゲストのホスト鍵はホスト側で作って渡す。初回から `StrictHostKeyChecking=yes` で相手を確かめられる
-- 完了は SSH で `cloud-init status --wait` を実行して知る。失敗なら、内容を表示して終了コード 1
-- SSH は `127.0.0.1` の空きポートからゲストの 22 番へ転送する。外からは届かない
+- 完了は SSH で `cloud-init status --wait` を実行して知る。0 は成功、2（軽い問題）は内容を示して成功、
+  1 は失敗。ssh 自身の失敗（255）は、まだつながらないものとして期限まで繰り返す
+- SSH は `127.0.0.1` のポートからゲストの 22 番へ転送する。外からは届かない。ポートは起動のたびに確かめ、
+  前回のものがふさがっていれば別のものを選ぶ。相手はポートでなく `HostKeyAlias` で見分ける
+- ユーザーの `~/.ssh/config` と ssh-agent は使わない（`-F /dev/null`、`IdentitiesOnly=yes`）
+- apt は dpkg のロックを 300 秒まで待つ（初回起動の自動更新とぶつかるため）
 
 ## runner
 
@@ -112,13 +130,14 @@ Puy で書き、読み取り専用のディスクとしてつなぐ。
 `install`: GitHub の API から最新版（または `--version`）のファイル名と SHA-256 を得て、ホストで取得と照合をし、
 SSH でゲストへ送って `/opt/actions-runner` に展開する。専用ユーザー `runner` を作り、依存パッケージを入れる。
 `runner` に sudo は与えない（要るなら `--sudo`）。
+QEMU の user モードではゲストの `10.0.2.2` がホストの `127.0.0.1` に届くので、`runner` からの通信を nftables で断つ。
 
 `register`: 登録トークンの通り道は次のとおり。
 
 1. 標準入力から 1 行読む。端末なら画面に出さない。コマンドラインの引数と環境変数では受け取らない
 2. SSH の標準入力でゲストのスクリプトに渡す。引数、ファイル、記録には書かない
-3. ゲストでは環境変数 `ACTIONS_RUNNER_INPUT_TOKEN` で `config.sh` に渡す。`ps` には出ず、
-   読めるのは `runner` と root だけ
-4. 登録が済んだら、runner に付属の `svc.sh` で systemd のサービスにする
+3. スクリプトは `runner` に切り替わった後で標準入力から読み、環境変数 `ACTIONS_RUNNER_INPUT_TOKEN` で
+   `config.sh` に渡す。`ps` や sudo の記録には出ず、読めるのは `runner` と root だけ
+4. 登録が済んだら、`install` で置いた systemd のユニットを有効にして動かす。付属の `svc.sh` は使わない
 
 puyvisor はトークンを作らず、GitHub の認証情報も受け取らない。
