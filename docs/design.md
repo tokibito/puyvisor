@@ -63,7 +63,8 @@ systemd ─────────────同じ `run`───────
 `autostart NAME` は、システムのユニット（`/etc/systemd/system/puyvisor-NAME.service`）を出力する。
 登録に要る sudo のコマンドは標準エラーに出すだけで、実行しない。
 
-- `User=` は今のユーザー。`PUYVISOR_HOME` と実行ファイルは絶対パスで書く
+- `User=` は今のユーザー。`SupplementaryGroups=kvm` も付ける（デスクトップでは、ログイン中だけ
+  `/dev/kvm` を使えることがあるため）。`PUYVISOR_HOME` と実行ファイルは絶対パスで書く
 - `KillMode=mixed`: 既定では SIGTERM が QEMU にも届き、ゲストの電源がいきなり切れる
 - `TimeoutStopSec=120`: 保持プロセスの 90 秒より長くする
 - `Type=notify`: VM が動き出してから起動済みになる。`Restart=on-failure`: 正常に止めたものは上げ直さない
