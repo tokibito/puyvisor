@@ -6,7 +6,7 @@
 
 | 番号 | 課題 | 種類 | 優先度 |
 | --- | --- | --- | --- |
-| [001](001-release.md) | リリースを自動で作る | 機能 | 高 |
+| [001](001-release.md) | 最初のリリースを出す | 機能 | 高 |
 | [002](002-project-file.md) | 構成ファイルと `up` / `down` | 機能 | 中 |
 | [003](003-windows-autostart.md) | Windows の自動起動 | 機能 | 中 |
 | [004](004-puybox-json.md) | puybox に `ps --json` を足す | 機能（puybox） | 低 |

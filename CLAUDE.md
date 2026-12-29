@@ -36,7 +36,8 @@ PUYVISOR_E2E_BACKEND=virtualbox tests/e2e.sh    # with another backend
 ## CI
 
 - Pull requests run the unit tests on Linux, Windows and macOS, and the e2e tests on Linux (KVM). They run no VMs on Windows and
-  macOS. After changing one of these, start its workflow by hand on the branch:
+  macOS, except when they change how a release is built: then `Release` also runs VMs with WSL2. After changing one of these,
+  start its workflow by hand on the branch:
 
   | Changed | Workflow |
   | --- | --- |
@@ -44,6 +45,7 @@ PUYVISOR_E2E_BACKEND=virtualbox tests/e2e.sh    # with another backend
   | `VirtualBox` | `E2E with VirtualBox` |
   | `Mac`, `macos/vz` | `E2E with macOS` |
 
+- A tag `v*` starts `Release`, which publishes the archives at once. Push one only when the owner has asked for that release.
 - `E2E with VirtualBox` runs on the owner's work PC and `E2E with macOS` on the owner's Mac, both self-hosted runners. **Never let
   `push` or `pull_request` start them.** Their logs are public, so print no user names or the like, and leave nothing behind after
   a job.

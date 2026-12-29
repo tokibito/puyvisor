@@ -291,6 +291,8 @@ tests/e2e.sh                         # real VMs, in a new data folder that is de
 
 - The end-to-end tests also run on macOS, and in Git Bash on Windows with WSL2 or VirtualBox. On GitHub Actions, start "E2E with
   WSL2", "E2E with VirtualBox" or "E2E with macOS" by hand.
+- A tag such as `v0.1.0`, equal to the version in `puy.toml` and `AppVersion`, builds the archives for Linux, Windows and macOS,
+  tests those for Linux and Windows with real VMs, and publishes them as a release.
 - `PUYVISOR_E2E_IMAGES=~/.local/share/puyvisor/images tests/e2e.sh` uses the images you already have.
 - `dist/puyvisor` cannot be overwritten while it runs a VM. Build under another name and `mv` it.
 

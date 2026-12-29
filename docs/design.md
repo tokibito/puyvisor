@@ -200,3 +200,25 @@ Puy で書き、読み取り専用のディスクとしてつなぐ。
   puyvisor はこれを断たない。IPv6 の同じ道は QEMU 側で無効にする
 - ユーザーの `~/.ssh/config` と ssh-agent は使わない（`-F /dev/null`、`IdentitiesOnly=yes`）
 - apt は dpkg のロックを 300 秒まで待つ（初回起動の自動更新とぶつかるため）
+
+## リリース
+
+`v*` のタグで `.github/workflows/release.yml` が動き、配布物を作って試し、GitHub のリリースとして公開する。
+
+1. `puy.toml` の `version` と `AppVersion`（`src/Puyvisor.Common.pas`）を新しい版にして、main に入れる
+2. Actions の `Release` を main で手動実行する。公開はせず、配布物を実行の結果に残す
+3. `E2E with macOS` に、その実行の ID を `release_run` として渡し、macOS の配布物を実機で試す（arm64 だけ）
+4. main に `v0.1.0` のようなタグを付けて push する。版とタグが違えば、何も作らずに止まる
+
+| 配布物 | ビルドする場所 | 公開の前に自動で試すこと |
+| --- | --- | --- |
+| `puyvisor-linux-x64.tar.gz` | Linux | KVM で e2e |
+| `puyvisor-windows-x64.zip` | Linux | WSL2 で e2e |
+| `puyvisor-macos-arm64.tar.gz`、`puyvisor-macos-x64.tar.gz` | それぞれの CPU の macOS | 起動、`puyvisor-vz` の署名と資格 |
+
+- どれも同じ名前のフォルダを 1 つ含み、実行ファイル、README、`LICENSES.txt`（`puy licenses` の出力）が入る。ほかに
+  `SHA256SUMS` を並べる
+- ファイル名に版を入れないので、`releases/latest/download/ファイル名` がいつも最新を指す
+- `v0.2.0-rc.1` のように `-` を含む版は、プレリリースになる
+- Linux の arm64 版は作らない。Linux の仕組みが x86_64 の QEMU だけのため
+- Windows の署名と、macOS の Developer ID の署名と公証はしていない（[001](todo/001-release.md)）
