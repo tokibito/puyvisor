@@ -18,6 +18,7 @@ uses
   Puyvisor.Holder,
   Puyvisor.Host,
   Puyvisor.Images,
+  Puyvisor.Platform,
   Puyvisor.Ports,
   Puyvisor.Proxy,
   Puyvisor.Ssh,
@@ -155,6 +156,21 @@ type
     Install: Boolean;
   end;
 
+  TBackendOptions = record
+    [Positional]
+    [Help('what runs new VMs from now on; without it, shows the choice')]
+    Name: string;
+  end;
+
+  TRunOptions = record
+    [Positional]
+    [Required]
+    Name: string;
+    [ValueName('FILE')]
+    [Help('write what happens to the end of a file')]
+    Log: string;
+  end;
+
   TLogsOptions = record
     [Positional]
     [Required]
@@ -204,6 +220,7 @@ const
       image remove ID       Delete a downloaded image
 
     Host:
+      backend [NAME]        Show or choose what runs new VMs
       doctor                Check what puyvisor needs
 
     Run `puyvisor <command> --help` for the options of a command.
@@ -226,6 +243,26 @@ begin
           .Replace('''' + Executable + ' --help''', '''puyvisor ' + Command + ' --help'''),
       Outcome.ExitCode
     );
+end;
+
+function BackendOf(const Vm: TVmConfig): string;
+begin
+  Result := IfThen(Vm.Backend = '', Backends[0], Vm.Backend);
+end;
+
+function PlatformOf(const Vm: TVmConfig): IPlatform;
+begin
+  Result := BackendPlatform(BackendOf(Vm));
+end;
+
+function Backend(const Args: TArray<string>): Integer;
+begin
+  var Options := Parse<TBackendOptions>('backend', Args, Default(TBackendOptions));
+  if Options.Name <> '' then
+    SetBackend(Options.Name);
+  for var Name in Backends do
+    WriteLn(IfThen(Name = CurrentBackend, '* ', '  ') + Name);
+  Result := 0;
 end;
 
 function ImageList(const Args: TArray<string>): Integer;
@@ -263,7 +300,8 @@ function Doctor(const Args: TArray<string>): Integer;
 begin
   Parse<TNoOptions>('doctor', Args, Default(TNoOptions));
   Result := 0;
-  for var Check in HostPlatform.CheckHost do
+  WriteLn('backend ' + CurrentBackend);
+  for var Check in BackendPlatform(CurrentBackend).CheckHost do
   begin
     WriteLn(Format('%-7s %s: %s', [IfThen(Check.Ok, 'ok', 'MISSING'), Check.Title, Check.Detail]));
     if not Check.Ok then
@@ -299,7 +337,8 @@ begin
   var Options := Parse<TCreateOptions>('create', Args, Initial);
   CheckNewVm(Options.Name);
   var Ports := ParsePublishedPorts(Options.Publish);
-  var Platform := HostPlatform;
+  var Backend := CurrentBackend;
+  var Platform := BackendPlatform(Backend);
   for var Check in Platform.CheckHost do
     if not Check.Ok then
       raise EPuyvisor.Create(Check.Title + ': ' + Check.Detail);
@@ -313,6 +352,7 @@ begin
   Vm.Image := Source.Id;
   Vm.ImageHash := EnsureImage(Source).Hash;
   Vm.Arch := HostArch;
+  Vm.Backend := Backend;
   Vm.Cpus := Options.Cpus;
   Vm.MemoryMiB := Options.Memory;
   Vm.DiskGiB := Options.Disk;
@@ -387,6 +427,7 @@ begin
   WriteLn('name:    ' + Vm.Name);
   WriteLn('state:   ' + StateText(Now.State));
   WriteLn('image:   ' + Vm.Image);
+  WriteLn('backend: ' + BackendOf(Vm));
   WriteLn(
     Format('size:    %d CPUs, %d MiB memory, %d GiB disk', [Vm.Cpus, Vm.MemoryMiB, Vm.DiskGiB])
   );
@@ -468,7 +509,16 @@ begin
   CheckVmName(Options.Name);
   if Options.Force then
     KillAndWait(Options.Name);
-  DeleteVm(Options.Name);
+  // A broken one is still deleted, if need be without the help of its backend
+  var Backend := CurrentBackend;
+  if TFile.Exists(VmFile(Options.Name, 'vm.json')) then
+    try
+      Backend := BackendOf(LoadVm(Options.Name));
+    except
+      on E: ESerializationError do
+        Note('the VM is broken: ' + PlainText(E.Message));
+    end;
+  DeleteVm(Options.Name, BackendPlatform(Backend));
   WriteLn(Options.Name + ' is deleted');
   Result := 0;
 end;
@@ -477,7 +527,10 @@ function Ssh(const Args: TArray<string>): Integer;
 begin
   var Options := Parse<TSshOptions>('ssh', Args, Default(TSshOptions));
   // As ssh does it: the words become one line for the shell of the guest
-  GuestCommand(Options.Name, string.Join(' ', Options.Command), True).Exec;
+  var Command := GuestCommand(Options.Name, string.Join(' ', Options.Command), True);
+  if OnWindows then
+    Exit(Command.Status.Code);
+  Command.Exec;
   Result := 1; // not reached
 end;
 
@@ -537,7 +590,21 @@ end;
 
 function Run(const Args: TArray<string>): Integer;
 begin
-  Result := HoldVm(VmArgument('run', Args), HostPlatform);
+  var Options := Parse<TRunOptions>('run', Args, Default(TRunOptions));
+  if Options.Log <> '' then
+    NoteTo(Options.Log);
+  try
+    Result := HoldVm(Options.Name, PlatformOf(LoadVm(Options.Name)));
+  except
+    on E: Exception do
+    begin
+      // Nobody sees the standard error of a holder with a log
+      if Options.Log = '' then
+        raise;
+      Note('error: ' + E.Message);
+      Result := 1;
+    end;
+  end;
 end;
 
 function Proxy(const Args: TArray<string>): Integer;
@@ -565,11 +632,11 @@ end;
 function Autostart(const Args: TArray<string>): Integer;
 begin
   var Options := Parse<TAutostartOptions>('autostart', Args, Default(TAutostartOptions));
-  LoadVm(Options.Name);
+  var Platform := PlatformOf(LoadVm(Options.Name));
   var ProgramPath := GetExecutablePath;
   if TPath.GetFileName(ProgramPath) = 'puy' then
     raise EPuyvisor.Create('build puyvisor first: the unit needs the path of the executable');
-  var Unit_ := HostPlatform.Autostart(Options.Name, ProgramPath, DataDirectory);
+  var Unit_ := Platform.Autostart(Options.Name, ProgramPath, DataDirectory);
   var FileName := 'FILE';
   if Options.Output = '' then
     Write(Unit_.Contents)
@@ -622,6 +689,7 @@ begin
     'run': Result := Run(Rest);
     'proxy': Result := Proxy(Rest);
     'autostart': Result := Autostart(Rest);
+    'backend': Result := Backend(Rest);
     'doctor': Result := Doctor(Rest);
     'image list': Result := ImageList(Rest);
     'image pull': Result := ImagePull(Rest);

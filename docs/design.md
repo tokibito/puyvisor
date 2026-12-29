@@ -1,8 +1,8 @@
 # puyvisor の設計
 
 Debian と Ubuntu の VM を作り、ヘッドレスで常駐させる汎用の道具。ゲストの中で何を動かすかには関わらない。
-Puy 0.4.0 の標準機能だけで書く。今あるのは Linux（x86_64）版で、Windows（Hyper-V）と
-macOS（Virtualization.framework）は、同じインターフェースの裏に後から足す。
+Puy 0.4.0 の標準機能だけで書く。今あるのは Linux（x86_64）の QEMU 版と、Windows でも動く VirtualBox 版。
+Windows の WSL2 版と macOS（Virtualization.framework）版は、同じインターフェースの裏に後から足す。
 
 選んだ理由とほかの案は [decisions.md](decisions.md) に書く。
 
@@ -33,6 +33,7 @@ macOS（Virtualization.framework）は、同じインターフェースの裏に
 | `puyvisor proxy` | `http://[ポート.]NAME.localhost:8000/` をゲストの HTTP サーバーに振り分ける（終わらせるまで動く） |
 | `puyvisor logs NAME` | ゲストのシリアルコンソールの記録 |
 | `puyvisor run NAME` | VM を持つプロセスを前面で動かす（自動起動の設定から呼ぶ） |
+| `puyvisor backend [NAME]` | VM を動かす仕組みを表示する / 選ぶ |
 | `puyvisor autostart NAME` | systemd の設定ファイルを出力する。登録はしない |
 
 終了コードは、成功が 0、失敗が 1、使い方の誤りが 2。`ssh` はゲストのコマンドの終了コードを返す。
@@ -80,18 +81,40 @@ systemd ─────────────同じ `run`───────
 - `CheckHost`: 前提の確認
 - `PrepareDisk`: コピーした配布イメージを、指定の大きさのディスクにする（macOS では raw に変える）
 - `StartMachine`: VM を起動し、`IMachine` を返す
+- `Forget`: 仮想化ソフトが覚えている VM を忘れさせる（VM を消すとき）
 - `Autostart`: 自動起動の設定ファイル（systemd / launchd / タスク スケジューラ）の置き場所、中身、登録の手順
 
 `IMachine` は `RequestStop`、`Kill`、`Exited`（終わりを待つ future）、`Forward`（ゲストのポートにホストから届く場所）、`SshEndpoint`（SSH の
 ホストとポート）を持つ。macOS の拡張の
 `TVzMachine` と同じ粒度にしてある。保持プロセス、イメージ、初期設定、CLI は OS を知らない。
 
+どれを使うかは `Puyvisor.Host` が決める。既定は OS ごとに決まっていて、`puyvisor backend` で変えられる。選んだものは
+`settings.json` に、VM ごとのものは `vm.json` に書く。
+
+### VirtualBox
+
+- `VBoxManage` で VM を登録し、`VBoxHeadless` を子プロセスで動かす。VM はそのプロセスの中で動くので、保持プロセスと
+  一緒に終わる
+- 起動のたびに登録し直す。設定の正は `vm.json` で、VirtualBox の側は写しにすぎない。相手は `virtualbox.id` の UUID で
+  指定するので、同じ名前のほかの VM に触ることはない
+- ディスクは VDI、種の ISO は CD。どちらも SATA につなぐ。画面は誰も見ないが付ける
+- 転送は NAT の `natpf1`。動いている VM にも足せる
+
+### Windows
+
+- 権限のビットがないので、ユーザーのフォルダの権限に任せる
+- 保持プロセスは PowerShell の `Start-Process` で隠れたコンソールに起動する。子として起動すると、端末のウィンドウを
+  閉じたときに一緒に終わるため。標準エラーは誰も見ないので、`run --log` でファイルに書く
+- `ssh` は `exec` できないので、子として動かして終了コードを返す
+
 ## 置き場所
 
-`$PUYVISOR_HOME`、なければ `$XDG_DATA_HOME/puyvisor`、なければ `~/.local/share/puyvisor`。権限は 0700。
+`$PUYVISOR_HOME`、なければ `$XDG_DATA_HOME/puyvisor`、なければ `~/.local/share/puyvisor`
+（Windows では `%LOCALAPPDATA%\puyvisor`）。権限は 0700。
 
 ```
 images/ID.img, ID.json        照合済みのイメージと、そのハッシュ・取得元・日時
+settings.json                 選んだ仕組み（既定のままならない）
 ssh_config                    全 VM への ssh の設定（VM の作成後の最初の起動、ポートの変更、削除で書き直す）
 locks/                        ロック用の空ファイル（消さない）
 vms/NAME/vm.json              CPU、メモリ、前回の SSH のポート、公開するポートなど
@@ -99,6 +122,7 @@ vms/NAME/disk.img             ディスク（イメージとは独立。形式�
 vms/NAME/seed.iso             cloud-init の種
 vms/NAME/id_ed25519, known_hosts   この VM 専用の SSH の鍵と、ゲストのホスト鍵
 vms/NAME/console.log, holder.log, qemu.log   ゲストのコンソール、保持プロセス、QEMU の記録
+vms/NAME/virtualbox.id, virtualbox.log, puyvisor-NAME/   VirtualBox での番号、記録、設定（VirtualBox のときだけ）
 vms/NAME/control.sock, qmp.sock    動いている間だけあるソケット（パスは 107 バイトまでなので長さを確かめる）
 ```
 

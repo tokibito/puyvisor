@@ -67,6 +67,8 @@ type
     procedure PrepareDisk(const Path: string; SizeGiB: Integer);
     // Returns once the VM runs, not when the guest is up
     function StartMachine(const Spec: TMachineSpec): IMachine;
+    // Removes what the hypervisor keeps of a VM that is stopped, but not the files of puyvisor
+    procedure Forget(const Directory: string);
     // Only makes the text. ProgramPath and DataDirectory are absolute
     function Autostart(const VmName, ProgramPath, DataDirectory: string): TAutostart;
   end;

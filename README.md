@@ -4,8 +4,8 @@ Debian と Ubuntu の VM を作り、ヘッドレスで動かし続けるため�
 開発や検証の環境、常駐するサービス、CI の runner など、ふつうの Linux としてお使いください。
 [Puy](https://github.com/puy-lang/puy)（Object Pascal の処理系）の標準機能だけで書いています。
 
-今動くのは Linux（x86_64）だけです。Windows（Hyper-V）と macOS（Virtualization.framework）は予定で、
-`macos/` はその下調べです。
+今動くのは Linux（x86_64）と、試験中の Windows（x64。VirtualBox を使うもの）です。Windows の WSL2 を使うものと、
+macOS（Virtualization.framework）は予定で、`macos/` はその下調べです。
 
 ## 仮想化の仕組み
 
@@ -29,6 +29,9 @@ CPU のエミュレーション（命令をソフトウェアで真似る方式�
 $ sudo apt install qemu-system-x86 qemu-utils openssh-client   # Debian、Ubuntu の場合
 $ sudo usermod -aG kvm "$USER"                                 # /dev/kvm を使えないとき。ログインし直す
 ```
+
+Windows では、代わりに VirtualBox 7 以降を入れます。OpenSSH は Windows に付いています。詳しくは
+「[Windows で使う](#windows-で使う試験中)」にあります。
 
 ## 入れ方
 
@@ -146,6 +149,41 @@ $ curl http://127.0.0.1:8080/
 ```
 
 `compose.yaml` の `ports` に `127.0.0.1:8080:80` のようにアドレスを書くと、ゲストの中からしかつなげません。
+
+## VM を動かす仕組みを選ぶ
+
+```console
+$ puyvisor backend                  # 選べるものを表示する。`*` が今のもの
+$ puyvisor backend virtualbox       # これから作る VM に使うものを選ぶ
+```
+
+| OS | 既定 | ほかに選べるもの |
+| --- | --- | --- |
+| Linux | `qemu`（KVM） | `virtualbox` |
+| Windows | `wsl2`（**まだ使えません**） | `virtualbox` |
+
+VM は、作ったときのもので動き続けます。後から選び直しても、前に作った VM は変わりません。
+
+### VirtualBox
+
+- puyvisor が作った VM だけを操作します。Vagrant など、ほかで作った VM には触りません
+- VM は `puyvisor-web` のような名前で VirtualBox の画面にも出ます。画面からは変更しないでください（起動のたびに
+  puyvisor の設定で作り直します）
+- ゲストからホストの `127.0.0.1` には届きません（QEMU では届きます）
+- `autostart` はまだ使えません
+
+### Windows で使う（試験中）
+
+```console
+> puyvisor backend virtualbox
+> puyvisor doctor
+> puyvisor create web --image ubuntu-24.04
+> puyvisor ssh web
+```
+
+- `puyvisor.exe` は、Linux でも `puy build puyvisor --target windows-x64` で作れます
+- VM は端末を閉じても動き続けます。サインアウトや Windows の終了の前には `puyvisor stop` で止めてください
+- データの置き場所は `%LOCALAPPDATA%\puyvisor` です
 
 ## 自動起動
 

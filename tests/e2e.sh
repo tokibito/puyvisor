@@ -1,6 +1,7 @@
 #!/bin/bash
-# Runs real VMs on KVM, one for each image at the same time. Uses a new data directory, with
-# only the downloaded images taken from $PUYVISOR_E2E_IMAGES if that is set, and deletes it.
+# Runs real VMs on KVM, or on $PUYVISOR_E2E_BACKEND, one for each image at the same time. Uses a
+# new data directory, with only the downloaded images taken from $PUYVISOR_E2E_IMAGES if that is
+# set, and deletes it.
 # Usage: tests/e2e.sh [IMAGE...]
 set -eu
 cd "$(dirname "$0")/.."
@@ -16,6 +17,7 @@ cleanup() {
   if [ -z "$left" ]; then rm -rf "$PUYVISOR_HOME"; else echo "could not delete$left in $PUYVISOR_HOME" >&2; fi
 }
 trap cleanup EXIT
+[ -z "${PUYVISOR_E2E_BACKEND:-}" ] || "$P" backend "$PUYVISOR_E2E_BACKEND" >/dev/null
 if [ -n "${PUYVISOR_E2E_IMAGES:-}" ]; then
   mkdir -m 700 "$PUYVISOR_HOME/images"
   cp "$PUYVISOR_E2E_IMAGES"/*.img "$PUYVISOR_E2E_IMAGES"/*.json "$PUYVISOR_HOME/images/"
