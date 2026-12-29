@@ -127,7 +127,7 @@ WriteLn(TCommandLine.Parse<TOptions>(['--version', '1']).Version);
 // ECommandLineDefinitionError: the name '--version' of `TOptions.Version` is kept for --version
 ```
 
-迂回: `RunnerVersion` に改名。`puy check` で警告できるとよい。
+迂回: 別の名前に変える。`puy check` で警告できるとよい。
 
 ## F-07 不具合・低: 動いている実行ファイルを `puy build` で置き換えられない
 

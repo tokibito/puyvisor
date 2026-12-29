@@ -9,7 +9,6 @@ implementation
 
 uses
   Puy.CommandLine,
-  Puy.Console,
   Puy.OS,
   Puy.Process,
   Puy.Serialization,
@@ -18,7 +17,6 @@ uses
   Puyvisor.Holder,
   Puyvisor.Host,
   Puyvisor.Images,
-  Puyvisor.Runner,
   Puyvisor.Vms,
   System.IOUtils,
   System.RegularExpressions,
@@ -133,33 +131,6 @@ type
     Output: string;
   end;
 
-  TRunnerInstallOptions = record
-    [Positional]
-    [Required]
-    Name: string;
-    [Help('version of the runner, such as 2.330.0 (none for the latest)')]
-    RunnerVersion: string;
-    [Help('let the jobs become root in the guest without a password')]
-    Sudo: Boolean;
-    [Help('replace a registered runner; it stays on the list of GitHub until you remove it there')]
-    Force: Boolean;
-  end;
-
-  TRunnerRegisterOptions = record
-    [Positional]
-    [Required]
-    Name: string;
-    [Required]
-    [Help('https://github.com/OWNER/REPOSITORY or https://github.com/ORGANIZATION')]
-    Url: string;
-    [Help('name of the runner (none for that of the VM)')]
-    RunnerName: string;
-    [Help('more labels, separated by commas')]
-    Labels: string;
-    [Help('take the place of a runner of the same name')]
-    Replace: Boolean;
-  end;
-
 const
   GeneralHelp = '''
     puyvisor runs Debian and Ubuntu VMs without a screen.
@@ -183,11 +154,6 @@ const
       image list            Show the images that can be used
       image pull ID         Download the current image and verify its hash
       image remove ID       Delete a downloaded image
-
-    GitHub Actions:
-      runner install NAME   Install the runner in a guest
-      runner register NAME --url URL
-                            Register it with the token on the standard input, and run it
 
     Host:
       doctor                Check what puyvisor needs
@@ -500,84 +466,13 @@ begin
   Result := 0;
 end;
 
-function RunnerInstall(const Args: TArray<string>): Integer;
-begin
-  var Options := Parse<TRunnerInstallOptions>(
-    'runner install',
-    Args,
-    Default(TRunnerInstallOptions)
-  );
-  InstallRunner(Options.Name, Options.RunnerVersion, Options.Sudo, Options.Force);
-  WriteLn(
-    Format(
-      'the runner is installed; register it with `puyvisor runner register %s --url URL`',
-      [Options.Name]
-    )
-  );
-  Result := 0;
-end;
-
-// One line of the standard input, which a terminal does not show
-function ReadSecret(const Prompt: string): string;
-begin
-  if not TConsole.IsTerminal(TStandardStream.Input) then
-    Exit(TConsole.ReadLine.Trim);
-  Write(ErrOutput, Prompt);
-  Flush(ErrOutput);
-  var Line := '';
-  TConsole.WithRawMode(
-    procedure
-    begin
-      var Buffer: TBytes := [0];
-      while (TConsole.Input.Read(Buffer, 0, 1) = 1) and not (Buffer[0] in [4, 10, 13]) do
-        if Buffer[0] in [8, 127] then
-          Line := Line.Substring(0, Line.Length - 1)
-        else
-          Line := Line + Chr(Buffer[0]);
-    end
-  );
-  WriteLn(ErrOutput);
-  Result := Line.Trim;
-end;
-
-function RunnerRegister(const Args: TArray<string>): Integer;
-begin
-  var Options := Parse<TRunnerRegisterOptions>(
-    'runner register',
-    Args,
-    Default(TRunnerRegisterOptions)
-  );
-  var Registration := Default(TRegistration);
-  Registration.Url := Options.Url;
-  Registration.RunnerName := Options.RunnerName;
-  Registration.Labels := Options.Labels;
-  Registration.Replace := Options.Replace;
-  CheckRegistration(Registration);
-  // Before asking for the token. This also brings up one that an earlier try left behind
-  if IsRegistered(Options.Name) then
-  begin
-    StartRunner(Options.Name);
-    WriteLn(
-      Format(
-        'the runner of %s is registered already, and runs; `puyvisor runner install %s ' +
-            '--force` makes room for another registration',
-        [Options.Name, Options.Name]
-      )
-    );
-    Exit(0);
-  end;
-  RegisterRunner(Options.Name, Registration, ReadSecret('Registration token (not shown): '));
-  WriteLn('the runner of ' + Options.Name + ' is registered and runs');
-  Result := 0;
-end;
-
 function Dispatch(const Args: TArray<string>): Integer;
 begin
   if Length(Args) = 0 then
     raise EUsage.Create(GeneralHelp, 2);
   var Command := Args[0];
   var Rest := Args[1..];
-  if (Command = 'image') or (Command = 'runner') then
+  if Command = 'image' then
   begin
     if Length(Rest) = 0 then
       raise EUsage.Create(GeneralHelp, 2);
@@ -605,8 +500,6 @@ begin
     'run': Result := Run(Rest);
     'autostart': Result := Autostart(Rest);
     'doctor': Result := Doctor(Rest);
-    'runner install': Result := RunnerInstall(Rest);
-    'runner register': Result := RunnerRegister(Rest);
     'image list': Result := ImageList(Rest);
     'image pull': Result := ImagePull(Rest);
     'image remove': Result := ImageRemove(Rest);

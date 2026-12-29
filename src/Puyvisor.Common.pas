@@ -22,7 +22,6 @@ type
 // The directory with everything puyvisor keeps
 function DataDirectory: string;
 function ImagesDirectory: string;
-function RunnerDirectory: string;
 function LocksDirectory: string;
 function VmsDirectory: string;
 
@@ -70,11 +69,6 @@ end;
 function ImagesDirectory: string;
 begin
   Result := TPath.Combine(DataDirectory, 'images');
-end;
-
-function RunnerDirectory: string;
-begin
-  Result := TPath.Combine(DataDirectory, 'runner');
 end;
 
 function LocksDirectory: string;
