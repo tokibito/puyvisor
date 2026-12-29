@@ -47,6 +47,7 @@ check() (
   "$P" unpublish "$vm" "$port" >/dev/null 2>&1
   "$P" publish "$vm" "$((port + 1)):8000" >/dev/null 2>&1
   expect 'is reached by name' served "$(fetch "$proxy" "8000.$vm.localhost")"
+  expect 'reports what listens' "http://8000.$vm.localhost:$proxy/" "$("$P" status "$vm" --json | sed -n 's/.*"url": "\(.*8000[.].*\)".*/\1/p')"
   expect 'changes ports only at the next start' served "$(fetch "$port")"
   "$P" ssh "$vm" -- 'echo kept > file; sync'
   expect 'is not deleted while it runs' refused "$("$P" delete "$vm" 2>/dev/null || echo refused)"

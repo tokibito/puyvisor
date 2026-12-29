@@ -114,6 +114,7 @@ $ puyvisor proxy          # Ctrl+C で終わる。待ち受けるポートは --
 - ポートの公開も、VM の起動し直しも要りません。VM の中でサーバーを起動すれば、すぐに開けます
 - ブラウザの設定は要りません。`.localhost` で終わる名前は、Chrome、Edge、Firefox が自分のコンピューターとみなします
 - ポートを書かないときのゲストのポートは `--guest-port` で変えられます
+- 同時に動かせるプロキシは 1 つです
 - WebSocket も通ります。HTTPS と、ほかのコンピューターからの接続には使えません
 - ゲストのサーバーは `0.0.0.0` などで待ち受けている必要があります。名前を制限するサーバーでは、`web.localhost` のような
   名前を許可してください
@@ -131,6 +132,26 @@ VS Code に拡張機能の Remote - SSH を入れて「ホストに接続する�
 - VM を作ったり消したり、SSH のポートが変わったりすると、設定は自動で変わります。一度も起動していない VM は出ません
 - `--install` を付けなければ、設定を表示するだけです
 - つなぐ前に、VM を `puyvisor start` で起動しておいてください
+
+### Claude に案内してもらう
+
+```console
+$ puyvisor skill --install      # ~/.claude/skills/puyvisor に手順書を置く
+```
+
+[Claude Code](https://claude.com/claude-code) に「アプリはどこで見られる？」のように聞くと、VM とアプリの状態を調べて、開く URL や
+次にすることを答えます。puyvisor を動かしているコンピューターで Claude Code を使ってください。puyvisor を新しくしたら、
+もう一度実行すると手順書も新しくなります。
+
+状態は `puyvisor status --json` で、ほかのプログラムからも読めます。VM の中で待ち受けているポートと、それをブラウザで
+開く URL も入ります。
+
+```json
+{ "proxy": { "running": true, "port": 8000, "url": "http://localhost:8000/" },
+  "vms": [ { "name": "web", "state": "running", "sshHost": "puyvisor-web",
+             "listening": [ { "port": 8080, "program": "puybox", "reachable": true,
+                              "url": "http://web.localhost:8000/" } ] } ] }
+```
 
 ### コンテナを動かす（puybox）
 
