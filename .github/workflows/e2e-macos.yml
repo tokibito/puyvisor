@@ -33,4 +33,13 @@ jobs:
         run: |
           sw_vers
           uname -m
-          tests/e2e.sh
+          # To be removed: what cloud-init says
+          macos/build.sh dist/macos-e2e
+          P=$PWD/dist/macos-e2e/puyvisor
+          export PUYVISOR_HOME=$(mktemp -d "$HOME/.puyvisor-e2e.XXXXXX")
+          trap '"$P" delete --force diag; rm -rf "$PUYVISOR_HOME"' EXIT
+          time "$P" create diag --image ubuntu-24.04 --memory 1024 --disk 8 || true
+          for i in 1 2 3; do
+            time "$P" ssh diag -- 'cloud-init status; echo "code $?"' || echo "ssh: $?"
+          done
+          "$P" ssh diag -- 'cloud-init status --long; echo "code $?"; cat /run/cloud-init/status.json /run/cloud-init/result.json; ls -l /run/cloud-init; uptime; free -m; nproc; df -h /; systemctl --failed --no-pager; sudo dmesg | grep -i -E "error|oom|segfault|killed|clock" | tail -30; sudo grep -i -E "warn|error|traceback" /var/log/cloud-init.log | tail -30; sudo journalctl -b --no-pager -p warning | tail -40' || echo "ssh: $?"
