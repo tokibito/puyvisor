@@ -50,3 +50,42 @@ jobs:
           & $p doctor
           & $p ssh-config
           exit 0
+
+  trial:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      PUY_VERSION: 0.4.0
+      PUY_ADD_TO_PATH: 0
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          Invoke-RestMethod "https://github.com/puy-lang/puy/releases/download/v$env:PUY_VERSION/install.ps1" | Invoke-Expression
+          & "$env:USERPROFILE\.puy\bin\puy.exe" build puyvisor
+          choco install virtualbox -y --no-progress | Select-Object -Last 5
+      - run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $p = (Get-ChildItem -Recurse dist -Filter puyvisor.exe)[0].FullName
+          & $p backend virtualbox
+          & $p doctor
+          Measure-Command { & $p create web --image debian-13 --memory 2048 --disk 8 --timeout 500 2>&1 | Out-Host } | Select-Object TotalSeconds
+          & $p status web
+          & $p ssh web -- "hostname; uname -a"
+          & $p ssh web -- "exit 7"; "exit code $LASTEXITCODE"
+          & $p ssh web -- "sudo systemd-run -q python3 -m http.server 8080"
+          $job = Start-Process -PassThru -FilePath $p -ArgumentList proxy
+          Start-Sleep 5
+          curl.exe -sS -m 20 http://web.localhost:8000/ | Select-Object -First 5
+          & $p ssh-config
+          Measure-Command { & $p stop web 2>&1 | Out-Host } | Select-Object TotalSeconds
+          & $p start web
+          & $p kill web
+          & $p delete web
+          & $p list
+          exit 0
+      - if: always()
+        run: |
+          Get-ChildItem -Recurse "$env:LOCALAPPDATA\puyvisor" -Exclude *.img | Select-Object FullName, Length | Format-Table -AutoSize -Wrap | Out-String -Width 200
+          Get-Content "$env:LOCALAPPDATA\puyvisor\vms\web\*.log" -Tail 25 -ErrorAction SilentlyContinue
+          Get-ChildItem -Recurse "$env:LOCALAPPDATA\puyvisor" -Filter VBox.log | Select-Object -First 1 | Get-Content -Tail 40
+          exit 0
