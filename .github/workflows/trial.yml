@@ -1,4 +1,4 @@
-# To be removed: finds out when VirtualBox fails on the runners
+# To be removed: finds settings with which VirtualBox boots reliably on the runners
 name: Trial
 on:
   push:
@@ -10,14 +10,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        images: [ubuntu-24.04, debian-13 ubuntu-24.04]
-        n: [1, 2, 3]
+        cpus: [1, 2]
+        paravirt: [default, none, hyperv]
+        exclude:
+          - {cpus: 1, paravirt: hyperv}
+        n: [1, 2]
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     env:
       PUY_VERSION: 0.4.0
       PUY_ADD_TO_PATH: 0
-      PUYVISOR_E2E_BACKEND: virtualbox
     steps:
       - uses: actions/checkout@v7
       - run: |
@@ -27,5 +29,16 @@ jobs:
           choco install virtualbox -y --no-progress | Select-Object -Last 3
       - shell: bash
         run: |
-          sed -i 's/tail -n 40 "$log"/grep -E "NEM|VERR|HM:" "$log" | head -40; tail -n 15 "$log"/' tests/e2e.sh
-          tests/e2e.sh ${{ matrix.images }}
+          set +e
+          sed -i "s/^    '--ioapic',/    '--paravirtprovider', '${{ matrix.paravirt }}', '--ioapic',/" src/Puyvisor.VirtualBox.pas
+          git diff --stat
+          puy build puyvisor -o dist/p.exe >/dev/null
+          p=dist/p.exe
+          $p backend virtualbox
+          boot() { s=$SECONDS; if "$@" >out 2>&1; then echo "BOOT ok $((SECONDS - s))s"; else echo "BOOT hang: $(tail -n 1 out)"; tail -n 2 "$LOCALAPPDATA/puyvisor/vms/web/console.log"; fi; }
+          boot $p create web --image ubuntu-24.04 --cpus ${{ matrix.cpus }} --memory 1024 --disk 8 --timeout 150
+          for i in 1 2 3; do
+            $p kill web
+            boot $p start web --timeout 100
+          done
+          exit 0
