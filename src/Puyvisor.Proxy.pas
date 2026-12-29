@@ -180,10 +180,10 @@ begin
   end;
   var Answered := False;
   try
-    var Server := ConnectTo(Endpoint);
+    var Server := TServerConnection.Create(Endpoint);
     try
       Client.NoDelay := True;
-      Server.WriteBuffer(Received, Length(Received));
+      Server.Target.WriteBuffer(Received, Length(Received));
       // As bytes, so that WebSockets work, too
       Answered := Tunnel(Client, Server);
     finally

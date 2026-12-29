@@ -4,7 +4,9 @@ unit Puyvisor.Relay;
 interface
 
 uses
+  Puy.IO,
   Puy.Net.Sockets,
+  Puy.Process,
   Puyvisor.Platform,
   Puyvisor.Ports;
 
@@ -12,11 +14,26 @@ type
   // Where connections go. Raises while that is not known
   TRelayTarget = reference to function: TEndpoint;
 
-function ConnectTo(const Endpoint: TEndpoint): TTcpClient;
+  // A connection to a server in a guest
+  TServerConnection = class(TRefObject)
+  private
+    // One of them is nil
+    FSocket: TTcpClient;
+    FProcess: TChildProcess;
+    function GetSource: TIOStream;
+    function GetTarget: TIOStream;
+  public
+    constructor Create(const Endpoint: TEndpoint);
+    // The server sees that nothing more comes
+    procedure EndTarget;
+    procedure Close;
+    property Source: TIOStream read GetSource;
+    property Target: TIOStream read GetTarget;
+  end;
 
 // Passes on everything in both directions, until the server has said all. Returns whether it
 // said anything
-function Tunnel(const Client, Server: TTcpClient): Boolean;
+function Tunnel(const Client: TTcpClient; const Server: TServerConnection): Boolean;
 
 // Listens at the port of the host from now on, for as long as the program runs. Raises
 // ESocketError when it is taken. The port of the guest in Port does not count
@@ -32,17 +49,66 @@ uses
 const
   ConnectTimeoutMs = 10000;
 
-function ConnectTo(const Endpoint: TEndpoint): TTcpClient;
+constructor TServerConnection.Create(const Endpoint: TEndpoint);
 begin
-  Result := TTcpClient.Connect(
-    TIPEndPoint.Create(TIPAddress.Parse(Endpoint.Host), Word(Endpoint.Port)),
-    ConnectTimeoutMs
-  );
-  Result.NoDelay := True;
+  try
+    FSocket := TTcpClient.Connect(
+      TIPEndPoint.Create(TIPAddress.Parse(Endpoint.Host), Word(Endpoint.Port)),
+      ConnectTimeoutMs
+    );
+    FSocket.NoDelay := True;
+  except
+    on E: ESocketError do
+    begin
+      // macOS 15 lets a program reach the VMs only when the user has allowed it, and tells it
+      // that the host is unreachable. Its own programs always may
+      if not OnMacOS or not E.Message.Contains('unreachable') then
+        raise;
+      FProcess := TCommand.Create('/usr/bin/nc')
+          .Args(['-n', '-G', '10', Endpoint.Host, Endpoint.Port.ToString])
+          .Stdin(TStdio.Pipe)
+          .Stdout(TStdio.Pipe)
+          .Stderr(TStdio.Null)
+          .KillOnParentExit
+          .Spawn;
+    end;
+  end;
+end;
+
+function TServerConnection.GetSource: TIOStream;
+begin
+  if FSocket <> nil then
+    Result := FSocket
+  else
+    Result := FProcess.Stdout;
+end;
+
+function TServerConnection.GetTarget: TIOStream;
+begin
+  if FSocket <> nil then
+    Result := FSocket
+  else
+    Result := FProcess.Stdin;
+end;
+
+procedure TServerConnection.EndTarget;
+begin
+  if FSocket <> nil then
+    FSocket.ShutdownWrite
+  else
+    FProcess.Stdin.Close;
+end;
+
+procedure TServerConnection.Close;
+begin
+  if FSocket <> nil then
+    FSocket.Close
+  else
+    FProcess.Kill;
 end;
 
 // Up to the end of what Source sends
-procedure Copy(const Source, Target: TTcpClient; const Each: TProc);
+procedure Copy(const Source, Target: TIOStream; const Each: TProc);
 begin
   var Buffer: TBytes;
   SetLength(Buffer, 65536);
@@ -56,7 +122,7 @@ begin
   end;
 end;
 
-function Tunnel(const Client, Server: TTcpClient): Boolean;
+function Tunnel(const Client: TTcpClient; const Server: TServerConnection): Boolean;
 begin
   var Answered := False;
   TTask.Group(
@@ -68,12 +134,12 @@ begin
           try
             Copy(
               Client,
-              Server,
+              Server.Target,
               procedure
               begin
               end
             );
-            Server.ShutdownWrite;
+            Server.EndTarget;
           except
             // Ends the other direction, too
             on E: EInOutError do
@@ -83,7 +149,7 @@ begin
       );
       try
         Copy(
-          Server,
+          Server.Source,
           Client,
           procedure
           begin
@@ -110,7 +176,7 @@ begin
   try
     try
       Client.NoDelay := True;
-      var Server := ConnectTo(Target());
+      var Server := TServerConnection.Create(Target());
       try
         Tunnel(Client, Server);
         Client.ShutdownWrite;
