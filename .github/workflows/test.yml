@@ -53,12 +53,50 @@ jobs:
 
   trial:
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
+      PUY_VERSION: 0.4.0
+      PUY_ADD_TO_PATH: 0
       WSL_UTF8: 1
     steps:
+      - uses: actions/checkout@v7
       - run: |
-          curl.exe -fsSLo root.tar.gz https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/x86_64/alpine-minirootfs-3.25.1-x86_64.tar.gz
-          wsl --import t "$pwd\t" root.tar.gz --version 2
-          wsl -d t --cd / --exec sh -c 'uname -r; zcat /proc/config.gz | grep -E "KVM|CONFIG_MODULES="; ls /lib/modules; find /lib/modules/ | grep -i kvm; grep -c -E "vmx|svm" /proc/cpuinfo; lsmod | head; modprobe kvm_intel; echo $?; modprobe kvm_amd; echo $?; ls -l /dev/kvm; dmesg | grep -i kvm'
+          Invoke-RestMethod "https://github.com/puy-lang/puy/releases/download/v$env:PUY_VERSION/install.ps1" | Invoke-Expression
+          & "$env:USERPROFILE\.puy\bin\puy.exe" build puyvisor
+      - run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $p = (Get-ChildItem -Recurse dist -Filter puyvisor.exe)[0].FullName
+          Measure-Command { & $p create web --image ubuntu-24.04 --memory 1024 --disk 8 --timeout 300 --publish 8090:8000 2>&1 | Out-Host } | Select-Object TotalSeconds
+          Measure-Command { & $p create two --image debian-13 --memory 1024 --disk 8 --timeout 300 2>&1 | Out-Host } | Select-Object TotalSeconds
+          & $p doctor
+          & $p list
+          & $p ssh web -- "hostname; systemd-detect-virt; echo kept > file; sync"
+          & $p ssh web -- "mkdir w; echo from-web > w/index.html; sudo systemd-run -q python3 -m http.server -d ~/w 8000"
+          & $p ssh two -- "mkdir w; echo from-two > w/index.html; sudo systemd-run -q python3 -m http.server -d ~/w 8080"
+          Start-Sleep 3
+          curl.exe -sS -m 20 http://127.0.0.1:8090/
+          Start-Process -FilePath $p -ArgumentList proxy
+          Start-Sleep 3
+          curl.exe -sS -m 40 http://8000.web.localhost:8000/
+          curl.exe -sS -m 40 http://two.localhost:8000/
+          "idle for longer than WSL waits"
+          Start-Sleep 90
+          curl.exe -sS -m 40 http://two.localhost:8000/
+          & $p list
+          & $p stop web
+          Measure-Command { & $p start web --timeout 300 | Out-Host } | Select-Object TotalSeconds
+          & $p ssh web -- "cat file"
+          $h = [int]((& $p status web | Select-String '^holder').Line -replace '\D')
+          Stop-Process -Force -Id $h; Start-Sleep 5
+          "after the holder was killed:"; & $p list
+          wsl -d puyvisor --cd / --exec sh -c 'ps | grep [q]emu-system | cut -c1-90'
+          & $p start web --no-wait
+          & $p kill web
+          & $p delete web
+          & $p delete two --force
+          wsl -d puyvisor --cd / --exec ls -la /var/lib/puyvisor
+          exit 0
+      - if: always()
+        run: |
+          Get-Content "$env:LOCALAPPDATA\puyvisor\vms\*\*.log" -Tail 30 -ErrorAction SilentlyContinue
           exit 0

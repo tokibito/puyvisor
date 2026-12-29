@@ -202,13 +202,16 @@ end;
 function KvmProblem: string;
 begin
   Result := '';
-  if not InDistribution(['test', '-c', '/dev/kvm'])
-      .Stdin(TStdio.Null)
-      .Output(False)
-      .Status
-      .Success then
-    Result := 'there is no /dev/kvm in WSL: it needs Windows 11, virtualization turned on in ' +
-        'the firmware, and no `nestedVirtualization=false` in .wslconfig';
+  // The kernel of WSL has KVM as a module that nothing loads by itself
+  for var Args in [
+    ['test', '-c', '/dev/kvm'],
+    ['modprobe', 'kvm_intel'],
+    ['modprobe', 'kvm_amd']
+  ] do
+    if InDistribution(Args).Stdin(TStdio.Null).Output(False).Status.Success then
+      Exit;
+  Result := 'KVM does not work in WSL: it needs Windows 11, virtualization turned on in the ' +
+      'firmware, and no `nestedVirtualization=false` in .wslconfig';
 end;
 
 procedure EnsureDistribution;
@@ -297,7 +300,7 @@ begin
     var Problem := KvmProblem;
     Result := Result +
         [
-          THostCheck.Create('/dev/kvm', Problem = '', IfThen(Problem = '', 'can be used', Problem))
+          THostCheck.Create('KVM', Problem = '', IfThen(Problem = '', 'can be used', Problem))
         ];
   end;
 end;
