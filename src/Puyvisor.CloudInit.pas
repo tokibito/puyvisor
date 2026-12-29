@@ -18,10 +18,14 @@ type
     AuthorizedKeys: TArray<string>;
     HostKeyPrivate: string;
     HostKeyPublic: string;
+    // Whether the host looks for the address of the guest by its MAC address
+    IsFoundByMac: Boolean;
   end;
 
 function UserData(const Setup: TGuestSetup): string;
 function MetaData(const Setup: TGuestSetup): string;
+// Empty for the default of the image
+function NetworkConfig(const Setup: TGuestSetup): string;
 // The ISO image for the data source NoCloud
 function SeedImage(const Setup: TGuestSetup): TBytes;
 
@@ -69,15 +73,30 @@ begin
       .ToJSON + #10;
 end;
 
+function NetworkConfig(const Setup: TGuestSetup): string;
+begin
+  if not Setup.IsFoundByMac then
+    Exit('');
+  // systemd tells a DHCP server its own identifier otherwise
+  var Card := TJSONObject.Create
+      .AddPair('match', TJSONObject.Create.AddPair('name', 'e*'))
+      .AddPair('dhcp4', True)
+      .AddPair('dhcp-identifier', 'mac');
+  Result := TJSONObject.Create
+      .AddPair('version', Int64(2))
+      .AddPair('ethernets', TJSONObject.Create.AddPair('cards', Card))
+      .Format(2) + #10;
+end;
+
 function SeedImage(const Setup: TGuestSetup): TBytes;
 begin
-  Result := BuildIso(
-    'cidata',
-    [
-      TIsoFile.Create('user-data', UserData(Setup)),
-      TIsoFile.Create('meta-data', MetaData(Setup))
-    ]
-  );
+  var Files: TArray<TIsoFile> := [
+    TIsoFile.Create('user-data', UserData(Setup)),
+    TIsoFile.Create('meta-data', MetaData(Setup))
+  ];
+  if NetworkConfig(Setup) <> '' then
+    Files := Files + [TIsoFile.Create('network-config', NetworkConfig(Setup))];
+  Result := BuildIso('cidata', Files);
 end;
 
 end.

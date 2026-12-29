@@ -21,6 +21,7 @@ type
   EPuyvisor = class(Exception);
 
 function OnWindows: Boolean;
+function OnMacOS: Boolean;
 
 // The directory with everything puyvisor keeps
 function DataDirectory: string;
@@ -63,6 +64,11 @@ uses
 function OnWindows: Boolean;
 begin
   Result := TOSVersion.Platform = TOSVersion.TPlatform.pfWindows;
+end;
+
+function OnMacOS: Boolean;
+begin
+  Result := TOSVersion.Platform = TOSVersion.TPlatform.pfMacOS;
 end;
 
 function CreatePrivateFile(const Path: string): TFileStream;
