@@ -14,7 +14,7 @@ jobs:
   macos:
     # The Macs of GitHub with Apple silicon are VMs, which cannot run VMs
     runs-on: [self-hosted, macOS]
-    timeout-minutes: 8
+    timeout-minutes: 12
     env:
       # Keep in step with `toolchain` in puy.toml
       PUY_VERSION: 0.4.0
@@ -33,33 +33,24 @@ jobs:
         run: |
           sw_vers
           uname -m
-          # To be removed: why does Ubuntu fail at times?
-          load() { echo "$(date +%T) load $(sysctl -n vm.loadavg), $(memory_pressure -Q | tail -1), swap $(sysctl -n vm.swapusage)"; }
-          load
-          echo "left from earlier runs: $(pgrep -f 'puyvisor-e2e|macos-e2e' | wc -l), $(ls -d ~/.puyvisor-e2e.* 2>/dev/null | wc -l)"
-          macos/build.sh dist/macos-e2e
-          P=$PWD/dist/macos-e2e/puyvisor
+          # To be removed: does the caching of the disk matter? a: as it is, b: cached
+          macos/build.sh dist/a
+          perl -0pi -e 's/readOnly:readOnly\n/readOnly:readOnly cachingMode:VZDiskImageCachingModeCached synchronizationMode:VZDiskImageSynchronizationModeFull\n/' macos/vz/puyvisor-vz.m
+          git diff --stat
+          macos/build.sh dist/b
           export PUYVISOR_HOME=$(mktemp -d "$HOME/.puyvisor-e2e.XXXXXX")
-          trap 'for n in $("$P" list | tail -n +2 | cut -d" " -f1); do "$P" delete --force $n; done; rm -rf "$PUYVISOR_HOME"' EXIT
+          trap 'for n in $(dist/a/puyvisor list | tail -n +2 | cut -d" " -f1); do dist/a/puyvisor delete --force $n; done; rm -rf "$PUYVISOR_HOME"' EXIT
           one() {
-            local d=$PUYVISOR_HOME/vms/$1 code=0 out
-            "$P" create "$1" --image "$2" --memory 1024 --disk 8 --timeout 90 2>&1 | tail -3
-            out=$("$P" ssh "$1" -- cloud-init status 2>&1) || code=$?
-            echo "$(date +%T) $1: code $code, '$out'"
-            if [ "$out" != 'status: done' ]; then
-              load
-              echo "=== $1"; cat "$d"/holder.log "$d"/vz.log; tail -c 3000 "$d"/console.log
-              mac=$(cat "$d/vz.mac" | sed 's/^0//; s/:0/:/g'); echo "card $mac"
-              arp -an | grep -i -F "$mac" || echo 'not in arp'
-              grep -i -B3 -A3 -F "$mac" /var/db/dhcpd_leases || echo 'no lease'
-              ip=$(arp -an | grep -i -F "$mac" | sed 's/.*(\(.*\)).*/\1/' | head -1)
-              [ -z "$ip" ] || { ping -c 2 -t 4 "$ip" || true; nc -n -v -G 5 -w 5 "$ip" 22 </dev/null || true; }
-              "$P" ssh "$1" -- 'cloud-init status --long; echo "code $?"; cat /run/cloud-init/status.json; uptime; free -m; sudo dmesg | tail -40; sudo journalctl -b --no-pager -p warning | tail -40' 2>&1 || echo "ssh: $?"
-            fi
-            "$P" delete --force "$1" >/dev/null 2>&1
+            local P=$PWD/dist/$1/puyvisor n=$1$3-${2%%-*} code=0 out log
+            log=$("$P" create "$n" --image "$2" --memory 1024 --disk 8 --timeout 60 2>&1 | tail -3)
+            out=$("$P" ssh "$n" -- 'cloud-init status; sudo dmesg | grep -i -E "i/o error|ext4-fs (error|warning)|corrupt|panic|Oops|segfault" | head -5' 2>&1) || code=$?
+            if [ "$out" = 'status: done' ]; then echo "GOOD $n"; else echo "BAD $n: code $code, '$out' / $log"; fi
+            "$P" delete --force "$n" >/dev/null 2>&1
           }
           set +e
-          one u0 ubuntu-24.04
-          one u1 ubuntu-24.04 & one d1 debian-13 & wait
-          one u2 ubuntu-24.04 & one d2 debian-13 & wait
-          load
+          one a debian-13 0; one b ubuntu-24.04 0
+          for r in 1 2 3 4 5; do
+            for x in a b; do one $x ubuntu-24.04 $r & one $x debian-13 $r & done
+            wait
+            sysctl -n vm.loadavg
+          done
