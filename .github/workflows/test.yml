@@ -53,58 +53,12 @@ jobs:
 
   trial:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 10
     env:
-      PUY_VERSION: 0.4.0
-      PUY_ADD_TO_PATH: 0
       WSL_UTF8: 1
     steps:
-      - uses: actions/checkout@v7
       - run: |
-          Invoke-RestMethod "https://github.com/puy-lang/puy/releases/download/v$env:PUY_VERSION/install.ps1" | Invoke-Expression
-          & "$env:USERPROFILE\.puy\bin\puy.exe" build puyvisor
-          wsl --version
-          wsl --list --verbose
-          wsl --status
-          exit 0
-      - run: |
-          $PSNativeCommandUseErrorActionPreference = $false
-          $p = (Get-ChildItem -Recurse dist -Filter puyvisor.exe)[0].FullName
-          & $p backend
-          & $p doctor
-          & $p create web --image debian-13 --memory 1024 --disk 8 --timeout 400 --publish 8090:8000 2>&1 | Out-Host
-          if ($LASTEXITCODE -ne 0) {
-            "no KVM? trying with emulation"
-            wsl -d puyvisor --cd / --exec sh -c 'ls -l /dev/kvm; id; free -m; cat /etc/wsl.conf; mount | grep -c drvfs'
-            [IO.File]::WriteAllText("$pwd\q", "#!/bin/sh`nfor a; do shift; case `$a in kvm) a=tcg,thread=multi;; host) a=max;; esac; set -- `"`$@`" `"`$a`"; done`nexec /usr/bin/qemu-system-x86_64 `"`$@`"`n")
-            cmd /c "wsl -d puyvisor --cd / --exec dd of=/usr/local/bin/qemu-system-x86_64 < q"
-            wsl -d puyvisor --cd / --exec chmod +x /usr/local/bin/qemu-system-x86_64
-            wsl -d puyvisor --cd / --exec mknod /dev/kvm c 1 3
-            & $p list
-            & $p delete web --force
-            & $p create web --image debian-13 --memory 1024 --disk 8 --timeout 500 --publish 8090:8000 2>&1 | Out-Host
-          }
-          & $p status web
-          & $p ssh web -- "hostname; echo kept > file; sync"
-          & $p ssh web -- "sudo systemd-run -q python3 -m http.server 8000"
-          Start-Sleep 8
-          curl.exe -sS -m 20 http://127.0.0.1:8090/ | Select-Object -First 1
-          Start-Process -FilePath $p -ArgumentList proxy
-          Start-Sleep 3
-          curl.exe -sS -m 40 http://8000.web.localhost:8000/ | Select-Object -First 1
-          Measure-Command { & $p stop web | Out-Host } | Select-Object TotalSeconds
-          & $p start web --timeout 300
-          & $p ssh web -- "cat file"
-          $h = [int]((& $p status web | Select-String '^holder').Line -replace '\D')
-          Stop-Process -Force -Id $h; Start-Sleep 5
-          "after the holder was killed:"; & $p list
-          wsl -d puyvisor --cd / --exec sh -c 'ps | grep -c [q]emu-system'
-          & $p start web --no-wait
-          & $p kill web
-          & $p delete web
-          wsl -d puyvisor --cd / --exec ls -la /var/lib/puyvisor
-          exit 0
-      - if: always()
-        run: |
-          Get-Content "$env:LOCALAPPDATA\puyvisor\vms\web\*.log" -Tail 30 -ErrorAction SilentlyContinue
+          curl.exe -fsSLo root.tar.gz https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/x86_64/alpine-minirootfs-3.25.1-x86_64.tar.gz
+          wsl --import t "$pwd\t" root.tar.gz --version 2
+          wsl -d t --cd / --exec sh -c 'uname -r; zcat /proc/config.gz | grep -E "KVM|CONFIG_MODULES="; ls /lib/modules; find /lib/modules/ | grep -i kvm; grep -c -E "vmx|svm" /proc/cpuinfo; lsmod | head; modprobe kvm_intel; echo $?; modprobe kvm_amd; echo $?; ls -l /dev/kvm; dmesg | grep -i kvm'
           exit 0
