@@ -419,15 +419,21 @@ end;
 procedure TVirtualBoxMachine.Kill;
 begin
   FKilled := True;
-  // This lets VirtualBox close the disk. What hangs ends anyway
-  try
-    if RunManage(['controlvm', FId, 'poweroff']).Status.Success then
-      Exit;
-  except
-    on E: ETimeoutError do
-      Note('VirtualBox does not answer');
-  end;
-  FProcess.Kill;
+  // Not while the caller waits: the holder ends with the VM, and has to answer before that
+  TTask.Detached(
+    procedure
+    begin
+      // This lets VirtualBox close the disk. What hangs ends anyway
+      try
+        if RunManage(['controlvm', FId, 'poweroff']).Status.Success then
+          Exit;
+      except
+        on E: ETimeoutError do
+          Note('VirtualBox does not answer');
+      end;
+      FProcess.Kill;
+    end
+  );
 end;
 
 function TVirtualBoxMachine.Exited: IFuture<string>;

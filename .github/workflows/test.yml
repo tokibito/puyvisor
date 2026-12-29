@@ -38,3 +38,15 @@ jobs:
         run: puy fmt --check
       - run: puy test
       - run: puy build puyvisor
+      # The parts that only a real Windows shows: the hidden holder, and its log
+      - name: Try the program on Windows
+        if: runner.os == 'Windows'
+        run: |
+          $p = (Get-ChildItem -Recurse dist -Filter puyvisor.exe)[0].FullName
+          & $p version
+          & $p list
+          & $p backend virtualbox
+          $PSNativeCommandUseErrorActionPreference = $false
+          & $p doctor
+          & $p ssh-config
+          exit 0
