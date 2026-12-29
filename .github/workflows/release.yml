@@ -129,10 +129,12 @@ jobs:
         with:
           name: puyvisor-windows-x64
           path: dist
+      - name: Unpack
+        # The bash there has no unzip
+        shell: pwsh
+        run: Expand-Archive dist/puyvisor-windows-x64.zip -DestinationPath dist
       - name: Run the VMs
-        run: |
-          unzip -q dist/puyvisor-windows-x64.zip -d dist
-          PUYVISOR_E2E_PROGRAM=dist/puyvisor-windows-x64/puyvisor.exe tests/e2e.sh
+        run: PUYVISOR_E2E_PROGRAM=dist/puyvisor-windows-x64/puyvisor.exe tests/e2e.sh
 
   publish:
     if: github.event_name == 'push'
