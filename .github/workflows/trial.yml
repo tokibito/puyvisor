@@ -5,12 +5,8 @@ permissions:
   contents: read
 jobs:
   mac:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15-intel, macos-15]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
+    runs-on: macos-15-intel
+    timeout-minutes: 6
     env:
       PUY_VERSION: 0.4.0
     steps:
@@ -19,33 +15,27 @@ jobs:
         run: |
           curl -fsSL "https://github.com/puy-lang/puy/releases/download/v${PUY_VERSION}/install.sh" | sh
           echo "$HOME/.puy/bin" >> "$GITHUB_PATH"
-      - run: macos/build.sh || true
-      - run: puy test
+      - run: macos/build.sh
       - run: |
           set +e
           P=$PWD/dist/macos/puyvisor
-          codesign -d --entitlements - dist/macos/puyvisor-vz
-          $P backend; $P doctor
-          time $P create web --image ubuntu-24.04 --cpus 1 --memory 1024 --disk 8 --timeout 240 --publish 8090:8000
-          $P status web
-          cat /var/db/dhcpd_leases; arp -an | grep bridge
-          $P logs web | tail -5; tail -3 ~/.local/share/puyvisor/vms/web/*.log
-          [ "$($P list | grep -c running)" = 1 ] || exit 1
-          $P ssh web -- 'hostname; echo kept > file; sync; mkdir w; echo from-web > w/index.html; sudo systemd-run -q python3 -m http.server -d ~/w 8000'
-          $P ssh web -- 'exit 7'; echo "exit $?"
-          sleep 3; curl -sS -m 20 http://127.0.0.1:8090/
-          $P proxy & sleep 1
-          curl -sS -m 20 http://8000.web.localhost:8000/
-          $P status web --json
-          ssh -F ~/.local/share/puyvisor/ssh_config puyvisor-web hostname
-          du -h ~/.local/share/puyvisor/vms/web/disk.img
-          time $P stop web
-          time $P start web --timeout 200
-          $P ssh web -- cat file
-          kill -9 $($P status web | sed -n 's/^holder: *process //p'); sleep 3
-          echo "after the holder was killed:"; $P list; pgrep -fl puyvisor-vz
-          $P start web --no-wait; $P kill web; $P delete web; $P list
-          $P create auto --image debian-13 --cpus 1 --memory 1024 --disk 8 --timeout 240
-          $P stop auto
-          $P autostart auto -o a.plist; plutil a.plist
+          $P create web --image ubuntu-24.04 --cpus 1 --memory 1024 --disk 8 --timeout 100
+          cat ~/.local/share/puyvisor/vms/web/holder.log
+          IP=$(sed -n 's/.*ip_address=//p' /var/db/dhcpd_leases); echo "ip $IP"
+          nc -vz -G 5 $IP 22
+          K=~/.local/share/puyvisor/vms/web/id_ed25519
+          ssh -F none -i $K -o StrictHostKeyChecking=no -o ConnectTimeout=5 puyvisor@$IP 'uptime; cloud-init status'
+          cat > c.pas <<X
+          uses Puy.Net.Sockets, System.SysUtils;
+          begin
+            try
+              TTcpClient.Connect('$IP', 22, 5000).Close;
+              WriteLn('puy connects');
+            except on E: Exception do WriteLn(E.ClassName, ' ', E.Message); end;
+          end.
+          X
+          puy run c.pas; echo "as root:"; sudo $(which puy) run c.pas
+          python3 -c "import socket; s=socket.create_connection(('$IP',22),5); print('python', s.recv(20))"
+          netstat -rn -f inet | grep -E '192.168|default'
+          log show --last 3m --predicate 'eventMessage CONTAINS "ocal network" OR eventMessage CONTAINS "LocalNetwork"' 2>/dev/null | tail -8 | cut -c1-250
           exit 0

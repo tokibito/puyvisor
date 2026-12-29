@@ -102,6 +102,9 @@ begin
   Result := Answered;
 end;
 
+var
+  LastProblem: string = '';
+
 procedure Serve(const Client: TTcpClient; const Target: TRelayTarget);
 begin
   try
@@ -120,9 +123,14 @@ begin
   except
     on E: ECanceledError do
       raise;
-    // The client sees that the connection ends. The guest may just not be up yet
+    // The client sees only that the connection ends. The guest may just not be up yet, so that
+    // the same happens again and again
     on E: Exception do
-      Exit;
+      if E.Message <> LastProblem then
+      begin
+        LastProblem := E.Message;
+        Note('cannot pass on a connection: ' + PlainText(E.Message));
+      end;
   end;
 end;
 

@@ -4,8 +4,8 @@ Debian と Ubuntu の VM を作り、ヘッドレスで動かし続けるため�
 開発や検証の環境、常駐するサービス、CI の runner など、ふつうの Linux としてお使いください。
 [Puy](https://github.com/puy-lang/puy)（Object Pascal の処理系）の標準機能だけで書いています。
 
-今動くのは Linux（x86_64）と、試験中の Windows（x64。WSL2 か VirtualBox を使います）です。
-macOS（Virtualization.framework）は予定で、`macos/` はその下調べです。
+今動くのは Linux（x86_64）と、試験中の Windows（x64。WSL2 か VirtualBox を使います）、macOS（13 以降。
+Virtualization.framework を使います）です。
 
 ## 仮想化の仕組み
 
@@ -32,6 +32,8 @@ $ sudo usermod -aG kvm "$USER"                                 # /dev/kvm を使
 
 Windows では、代わりに WSL2（Windows 11）か VirtualBox 7 以降を使います。OpenSSH は Windows に付いています。詳しくは
 「[Windows で使う](#windows-で使う試験中)」にあります。
+
+macOS では、追加で入れるものはありません。詳しくは「[macOS で使う](#macos-で使う試験中)」にあります。
 
 ## 入れ方
 
@@ -182,6 +184,7 @@ $ puyvisor backend virtualbox       # これから作る VM に使うものを�
 | --- | --- | --- |
 | Linux | `qemu`（KVM） | `virtualbox` |
 | Windows | `wsl2` | `virtualbox` |
+| macOS | `vz`（Virtualization.framework） | なし |
 
 VM は、作ったときのもので動き続けます。後から選び直しても、前に作った VM は変わりません。
 
@@ -219,6 +222,23 @@ VM は、作ったときのもので動き続けます。後から選び直し�
 - VM は端末を閉じても動き続けます。サインアウトや Windows の終了の前には `puyvisor stop` で止めてください
 - データの置き場所は `%LOCALAPPDATA%\puyvisor` です
 
+### macOS で使う（試験中）
+
+```console
+$ macos/build.sh                    # Puy と、Xcode のコマンドラインツールが要る
+$ dist/macos/puyvisor doctor
+$ dist/macos/puyvisor create web --image ubuntu-24.04
+```
+
+- `puyvisor` と `puyvisor-vz` の 2 つができます。別の場所に置くときは、必ず同じフォルダに入れてください。`puyvisor-vz` は VM を
+  動かす補助プログラムで、仮想化を使う資格を付けて署名してあります
+- Apple Silicon の Mac では、VM もその中のコンテナも arm64 です。コンテナのイメージにも arm64 版が要ります
+- VM は自分の IP アドレスを持ち、ホストとほかの VM から直接届きます。`ssh`、`proxy`、`publish` の使い方はほかの OS と同じです
+- ゲストからは、`192.168.64.1` などを通してホストのサービスに届きます。`127.0.0.1` だけで待ち受けるものには届きません
+- 「ローカルネットワーク」の許可を求められたら、許可してください。拒むと VM につながりません
+- `logs` には、カーネルの起動の記録は出ません。ログインの画面だけが出ます
+- 作った Mac 以外で使うには、Developer ID での署名（`SIGN_AS`）と公証が要ります
+
 ## 自動起動
 
 ```console
@@ -232,7 +252,10 @@ systemd の設定ファイルを出力し、登録のコマンドを表示しま
 起動には `sudo systemctl start puyvisor-web` を使ってください。応答しない VM を `puyvisor kill` で止めると、systemd が
 異常終了とみなして起動し直すことがあります。そのときは `sudo systemctl stop puyvisor-web` で止めます。
 
-やめるとき、VM を消す前には、登録を外します。
+macOS では launchd の設定ファイルを出力します。ログインしたときに起動します。やめるときは
+`launchctl bootout gui/$(id -u)/puyvisor.web` を実行し、`~/Library/LaunchAgents` のファイルを消します。
+
+Linux でやめるとき、VM を消す前には、登録を外します。
 
 ```console
 $ sudo systemctl disable --now puyvisor-web

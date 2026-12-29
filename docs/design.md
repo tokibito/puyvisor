@@ -2,7 +2,7 @@
 
 Debian と Ubuntu の VM を作り、ヘッドレスで常駐させる汎用の道具。ゲストの中で何を動かすかには関わらない。
 Puy 0.4.0 の標準機能だけで書く。今あるのは Linux（x86_64）の QEMU 版、Windows の WSL2 版、両方で動く
-VirtualBox 版。macOS（Virtualization.framework）版は、同じインターフェースの裏に後から足す。
+VirtualBox 版、macOS の Virtualization.framework 版。
 
 選んだ理由とほかの案は [decisions.md](decisions.md) に書く。
 
@@ -121,6 +121,16 @@ puyvisor run web（Windows の保持プロセス）──子──▶ wsl.exe �
   かかるので、その場で足した転送は、つながるのを待ってから返す
 - ディスクは WSL の中の `/var/lib/puyvisor/ID/disk.img`。`ID` は `wsl.id` に書く
 
+### macOS
+
+- `puyvisor-vz`（`macos/vz/`、Objective-C）を子プロセスとして動かす。資格と署名が要るのはこれだけ。標準入力の `stop` と `kill` で
+  操作し、標準入力が閉じると VM を止める。macOS の `KillOnParentExit` は強制終了に効かないので、これで補う
+- ディスクは raw。穴のあるファイルなので、使った分しか場所を取らない
+- ネットワークは NAT。ゲストの IP は、`/var/db/dhcpd_leases` か ARP の表を MAC アドレスで引いて知る。systemd の DHCP は
+  既定では MAC アドレスを名乗らないので、cloud-init の `network-config` で名乗らせる。MAC アドレスは `vz.mac` に取っておく
+- 保持プロセスが、SSH と公開するポートを `Puyvisor.Relay` で中継する。IP は接続のたびに調べるので、変わってもよい。
+  ほかの仕組みと同じ `127.0.0.1` になり、`ssh_config` も変えずに済む。プロキシは IP に直接つなぐ
+
 ### Windows
 
 - 権限のビットがないので、ユーザーのフォルダの権限に任せる
@@ -145,6 +155,7 @@ vms/NAME/disk.img             ディスク（イメージとは独立。形式�
 vms/NAME/seed.iso             cloud-init の種
 vms/NAME/id_ed25519, known_hosts   この VM 専用の SSH の鍵と、ゲストのホスト鍵
 vms/NAME/console.log, holder.log, qemu.log   ゲストのコンソール、保持プロセス、QEMU の記録
+vms/NAME/vz.mac, efi.vars, vz.log   MAC アドレス、EFI の変数、`puyvisor-vz` の記録（macOS のときだけ）
 vms/NAME/wsl.id               WSL の中のディスクの番号（WSL2 のときだけ。`disk.img` はない）
 vms/NAME/virtualbox.id, virtualbox.log, puyvisor-NAME/   VirtualBox での番号、記録、設定（VirtualBox のときだけ）
 vms/NAME/control.sock, qmp.sock    動いている間だけあるソケット（パスは 107 バイトまでなので長さを確かめる）
