@@ -6,7 +6,6 @@ that run all the time, or as CI runners.
 
 > [!NOTE]
 > Linux (x86_64) is the main platform. Support for Windows (x64) and macOS (13 or later) is experimental.
-> There are no releases to download yet, so you need to [build puyvisor from source](#installation).
 
 ## Features
 
@@ -46,18 +45,39 @@ sudo usermod -aG kvm "$USER"      # if you may not use /dev/kvm; then log in aga
 
 ## Installation
 
-Install Puy 0.4.0 and build. This is for Linux; [Windows](#windows-experimental) and [macOS](#macos-experimental) are
-described below.
+Download it from the [releases](https://github.com/tokibito/puyvisor/releases). This is for Linux;
+[Windows](#windows-experimental) and [macOS](#macos-experimental) are described below.
+
+```
+curl -fLO https://github.com/tokibito/puyvisor/releases/latest/download/puyvisor-linux-x64.tar.gz
+tar xzf puyvisor-linux-x64.tar.gz
+install -D puyvisor-linux-x64/puyvisor ~/.local/bin/puyvisor
+puyvisor doctor
+```
+
+`puyvisor doctor` checks whether this computer has what is needed. If the shell does not find `puyvisor`, add `~/.local/bin` to
+`PATH`.
+
+To check a download, compare it with the hashes of the release before you unpack it:
+
+```
+curl -fLO https://github.com/tokibito/puyvisor/releases/latest/download/SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS
+```
+
+### Building from source
+
+Install Puy 0.4.0 and build. This is for Linux:
 
 ```
 curl -fsSL https://github.com/puy-lang/puy/releases/download/v0.4.0/install.sh | PUY_VERSION=0.4.0 sh
 export PATH="$HOME/.puy/bin:$PATH"
 puy build puyvisor -o dist/puyvisor
 install -D dist/puyvisor ~/.local/bin/puyvisor
-puyvisor doctor
 ```
 
-`puyvisor doctor` checks whether this computer has what is needed.
+For Windows, run `puy build puyvisor --target windows-x64`, which also works on Linux. For macOS, run `macos/build.sh` on a Mac
+with Puy and the command line tools of Xcode; it writes both programs to `dist/macos`.
 
 ## Usage
 
@@ -218,7 +238,14 @@ A VM keeps the backend it was made with, whatever you choose later.
 
 ### Windows (experimental)
 
-Build `puyvisor.exe` with `puy build puyvisor --target windows-x64`, which also works on Linux. Then, in a terminal on Windows:
+In PowerShell:
+
+```
+curl.exe -fLO https://github.com/tokibito/puyvisor/releases/latest/download/puyvisor-windows-x64.zip
+Expand-Archive puyvisor-windows-x64.zip -DestinationPath .
+```
+
+Put the folder `puyvisor-windows-x64` where you want to keep it and add it to `PATH`. Then, in a new terminal:
 
 ```
 puyvisor backend virtualbox          # only to use VirtualBox instead of WSL2
@@ -227,22 +254,28 @@ puyvisor create web --image ubuntu-24.04
 puyvisor ssh web
 ```
 
-VMs keep running after you close the terminal. Run `puyvisor stop` before you sign out or shut down Windows.
+- `puyvisor.exe` is not signed, so Windows may warn about an unknown publisher. If you got it from the releases here and its
+  hash is right (`Get-FileHash puyvisor-windows-x64.zip`), choose "More info" and then "Run anyway".
+- VMs keep running after you close the terminal. Run `puyvisor stop` before you sign out or shut down Windows.
 
 ### macOS (experimental)
 
-Building needs Puy and the command line tools of Xcode:
+For Apple Silicon. On an Intel Mac, write `x64` for `arm64`; that one has not been tried with a VM yet.
 
 ```
-macos/build.sh
-dist/macos/puyvisor doctor
-dist/macos/puyvisor create web --image ubuntu-24.04
+curl -fLO https://github.com/tokibito/puyvisor/releases/latest/download/puyvisor-macos-arm64.tar.gz
+tar xzf puyvisor-macos-arm64.tar.gz
+mkdir -p ~/.local/bin
+install puyvisor-macos-arm64/puyvisor puyvisor-macos-arm64/puyvisor-vz ~/.local/bin/
+export PATH="$HOME/.local/bin:$PATH"
+puyvisor doctor
+puyvisor create web --image ubuntu-24.04
 ```
 
-- This makes two programs, `puyvisor` and `puyvisor-vz`. Always keep them in the same folder. `puyvisor-vz` runs the VMs and is
+- There are two programs, `puyvisor` and `puyvisor-vz`. Always keep them in the same folder. `puyvisor-vz` runs the VMs and is
   signed with the entitlement for virtualization.
 - The signature is ad hoc, without a Developer ID or notarization. The programs also run on another Mac, but macOS may block
-  them there if they were downloaded with a browser. `SIGN_AS` sets another identity.
+  them there if they were downloaded with a browser, so use `curl` as above. When you build, `SIGN_AS` sets another identity.
 - On Apple Silicon, the VMs are arm64, and so are the containers in them. Container images need an arm64 version.
 - A guest reaches services of the host through an address such as `192.168.64.1`, unless they listen only on `127.0.0.1`.
 - macOS may ask for access to the local network. puyvisor also works without it, through the `nc` of macOS, but more slowly.
