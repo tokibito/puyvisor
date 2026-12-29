@@ -17,6 +17,7 @@ uses
   Puyvisor.Holder,
   Puyvisor.Host,
   Puyvisor.Images,
+  Puyvisor.Ports,
   Puyvisor.Vms,
   System.IOUtils,
   System.RegularExpressions,
@@ -66,6 +67,9 @@ type
     [ValueName('FILE')]
     [Help('public key that may log in, too (repeatable)')]
     SshKey: TArray<string>;
+    [ValueName('[ADDRESS:]HOST:GUEST')]
+    [Help('reach a TCP port of the guest through one of the host (repeatable)')]
+    Publish: TArray<string>;
     [Help('only make the VM')]
     NoStart: Boolean;
     [Range(1, 86400)]
@@ -113,6 +117,26 @@ type
     Command: TArray<string>;
   end;
 
+  TPublishOptions = record
+    [Positional]
+    [Required]
+    Name: string;
+    [Positional]
+    [Required]
+    [Help('[ADDRESS:]HOST:GUEST; without an address only the host itself can connect')]
+    Ports: TArray<string>;
+  end;
+
+  TUnpublishOptions = record
+    [Positional]
+    [Required]
+    Name: string;
+    [Positional]
+    [Required]
+    [Help('port of the host')]
+    Ports: TArray<string>;
+  end;
+
   TLogsOptions = record
     [Positional]
     [Required]
@@ -146,6 +170,8 @@ const
       kill NAME             Cut the power
       delete NAME           Delete a VM with its disk
       ssh NAME [-- CMD]     Log in to the guest, or run a command there
+      publish NAME PORT...  Reach TCP ports of the guest through the host, as 8080:80
+      unpublish NAME PORT...  Undo that for ports of the host
       logs NAME             Show the serial console of the guest
       autostart NAME        Print a unit of systemd that starts a VM with the host
       run NAME              Hold a VM in the foreground (for a service manager)
@@ -250,6 +276,7 @@ begin
   Initial.Timeout := 600;
   var Options := Parse<TCreateOptions>('create', Args, Initial);
   CheckNewVm(Options.Name);
+  var Ports := ParsePublishedPorts(Options.Publish);
   var Platform := HostPlatform;
   for var Check in Platform.CheckHost do
     if not Check.Ok then
@@ -267,6 +294,7 @@ begin
   Vm.Cpus := Options.Cpus;
   Vm.MemoryMiB := Options.Memory;
   Vm.DiskGiB := Options.Disk;
+  Vm.Ports := Ports;
   Vm.CreatedAt := TInstant.FromUnixSeconds(TInstant.Now.ToUnixSeconds).ToString;
   Note('Making ' + Vm.Name + ' from ' + Source.Id);
   CreateVm(Vm, Source, Platform, Keys);
@@ -346,7 +374,12 @@ begin
     WriteLn('started: ' + Now.StartedAt);
     WriteLn('holder:  process ' + Now.Pid.ToString);
     WriteLn(Format('ssh:     %s:%d', [Now.Ssh.Host, Now.Ssh.Port]));
-  end;
+    WriteLn('ports:   ' + PortsText(Now.Ports));
+    if PortsText(Now.Ports) <> PortsText(Vm.Ports) then
+      WriteLn('         after a restart: ' + PortsText(Vm.Ports));
+  end
+  else
+    WriteLn('ports:   ' + PortsText(Vm.Ports));
   WriteLn('files:   ' + VmDirectory(Vm.Name));
   Result := 0;
 end;
@@ -426,6 +459,30 @@ begin
   Result := 1; // not reached
 end;
 
+procedure ReportPorts(const Name: string; const Ports: TArray<TPublishedPort>);
+begin
+  WriteLn(Name + ' publishes ' + PortsText(Ports));
+  if VmStatus(Name).State <> TVmState.Stopped then
+    Note('The VM runs; this takes effect when it is stopped and started again');
+end;
+
+function Publish(const Args: TArray<string>): Integer;
+begin
+  var Options := Parse<TPublishOptions>('publish', Args, Default(TPublishOptions));
+  ReportPorts(Options.Name, ChangePorts(Options.Name, ParsePublishedPorts(Options.Ports), nil));
+  Result := 0;
+end;
+
+function Unpublish(const Args: TArray<string>): Integer;
+begin
+  var Options := Parse<TUnpublishOptions>('unpublish', Args, Default(TUnpublishOptions));
+  var HostPorts: TArray<Integer> := nil;
+  for var Text in Options.Ports do
+    HostPorts := HostPorts + [ParsePortNumber(Text)];
+  ReportPorts(Options.Name, ChangePorts(Options.Name, nil, HostPorts));
+  Result := 0;
+end;
+
 function Logs(const Args: TArray<string>): Integer;
 begin
   var Options := Parse<TLogsOptions>('logs', Args, Default(TLogsOptions));
@@ -496,6 +553,8 @@ begin
     'kill': Result := Kill(Rest);
     'delete': Result := Delete(Rest);
     'ssh': Result := Ssh(Rest);
+    'publish': Result := Publish(Rest);
+    'unpublish': Result := Unpublish(Rest);
     'logs': Result := Logs(Rest);
     'run': Result := Run(Rest);
     'autostart': Result := Autostart(Rest);

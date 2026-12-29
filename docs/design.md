@@ -27,6 +27,8 @@ macOS（Virtualization.framework）は、同じインターフェースの裏に
 | `puyvisor kill NAME` | すぐに電源を切る |
 | `puyvisor delete NAME` | VM とそのディスクを消す（動いていれば断る。`--force` は電源を切ってから消す） |
 | `puyvisor ssh NAME [-- コマンド]` | ゲストに入る / ゲストでコマンドを動かす |
+| `puyvisor publish NAME [アドレス:]ホスト:ゲスト...` | ゲストの TCP のポートをホストから使えるようにする（次の起動から） |
+| `puyvisor unpublish NAME ホストのポート...` | それをやめる（次の起動から） |
 | `puyvisor logs NAME` | ゲストのシリアルコンソールの記録 |
 | `puyvisor run NAME` | VM を持つプロセスを前面で動かす（自動起動の設定から呼ぶ） |
 | `puyvisor autostart NAME` | systemd の設定ファイルを出力する。登録はしない |
@@ -51,6 +53,7 @@ systemd ─────────────同じ `run`───────
   古いソケットのファイルは、ロックを取った後に消してから待ち受ける
 - `control.sock` は VM を起動する前に開く。起動中に受けた `stop` と `kill` は、起動した直後に行う
 - 保持プロセスが答えなくなったら、`kill` は `holder.json` の番号と開始の印で本人を確かめて強制終了する。QEMU も一緒に終わる
+- `vm.json` の書き換えは別の `locks/vm-NAME.config.lock` で守る。VM が動いている間も、公開するポートを変えられる
 - 動いているかどうかはロックで決める。ロックが空いていれば停止中、ロックされていてソケットにつながらなければ
   「起動中か応答なし」。`delete` はロックを持ったまま消すので、使用中のディスクは消えない
 - SIGTERM と SIGINT を受けたら、`stop` と同じ正常な停止を始め、90 秒で終わらなければ強制停止する
@@ -87,7 +90,7 @@ systemd ─────────────同じ `run`───────
 ```
 images/ID.img, ID.json        照合済みのイメージと、そのハッシュ・取得元・日時
 locks/                        ロック用の空ファイル（消さない）
-vms/NAME/vm.json              CPU、メモリ、前回の SSH のポートなど
+vms/NAME/vm.json              CPU、メモリ、前回の SSH のポート、公開するポートなど
 vms/NAME/disk.img             ディスク（イメージとは独立。形式は OS ごとに決める）
 vms/NAME/seed.iso             cloud-init の種
 vms/NAME/id_ed25519, known_hosts   この VM 専用の SSH の鍵と、ゲストのホスト鍵
@@ -120,6 +123,7 @@ Puy で書き、読み取り専用のディスクとしてつなぐ。
   1 は失敗。ssh 自身の失敗（255）は、まだつながらないものとして期限まで繰り返す
 - SSH は `127.0.0.1` のポートからゲストの 22 番へ転送する。外からは届かない。ポートは起動のたびに確かめ、
   前回のものがふさがっていれば別のものを選ぶ。相手はポートでなく `HostKeyAlias` で見分ける
+- 公開するポートも同じく QEMU が転送する。SSH と違って別のポートには移れないので、ふさがっていれば起動をやめる
 - QEMU の user モードでは、ゲストの `10.0.2.2` と、UDP の `255.255.255.255` がホストの `127.0.0.1` に届く。
   puyvisor はこれを断たない。IPv6 の同じ道は QEMU 側で無効にする
 - ユーザーの `~/.ssh/config` と ssh-agent は使わない（`-F /dev/null`、`IdentitiesOnly=yes`）

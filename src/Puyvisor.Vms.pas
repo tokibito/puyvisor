@@ -6,7 +6,8 @@ interface
 uses
   Puy.Paths,
   Puyvisor.Images,
-  Puyvisor.Platform;
+  Puyvisor.Platform,
+  Puyvisor.Ports;
 
 type
   // `vm.json`
@@ -20,6 +21,7 @@ type
     DiskGiB: Integer;
     // The port of the last start, 0 before the first
     SshPort: Integer;
+    Ports: TArray<TPublishedPort>;
     CreatedAt: string;
   end;
 
@@ -29,6 +31,8 @@ type
     State: TVmState;
     Pid: Integer;
     Ssh: TSshEndpoint;
+    // What the VM was started with
+    Ports: TArray<TPublishedPort>;
     StartedAt: string;
   end;
 
@@ -40,7 +44,14 @@ function VmDirectory(const Name: string): string;
 function VmFile(const Name, FileName: string): string;
 function VmNames: TArray<string>;
 function LoadVm(const Name: string): TVmConfig;
-procedure SaveVm(const Vm: TVmConfig);
+// These also work while the VM runs
+procedure SaveSshPort(const Name: string; Port: Integer);
+// Removed are ports of the host. For the next start of the VM. Returns all the ports
+function ChangePorts(
+  const Name: string;
+  const Added: TArray<TPublishedPort>;
+  const Removed: TArray<Integer>
+): TArray<TPublishedPort>;
 
 // Who has the lock may start, change and delete the VM; the holder has it as long as the VM
 // runs. Raises when somebody has it for longer than a moment
@@ -92,6 +103,8 @@ type
     Pid: Integer;
     StartId: string;
   end;
+
+  TVmChange = reference to procedure(var Vm: TVmConfig);
 
 const
   // sun_path has 108 bytes with the zero at its end
@@ -145,11 +158,6 @@ begin
   Result := TJson.Deserialize<TVmConfig>(TFile.ReadAllText(VmFile(Name, 'vm.json')));
 end;
 
-procedure SaveVm(const Vm: TVmConfig);
-begin
-  WriteFileAtomic(VmFile(Vm.Name, 'vm.json'), TJson.Serialize<TVmConfig>(Vm));
-end;
-
 function LockPath(const Name: string): string;
 begin
   EnsurePrivateDirectory(LocksDirectory);
@@ -167,6 +175,49 @@ begin
       raise EPuyvisor.Create('the VM `' + Name + '` runs, or another command works on it');
     Sleep(50);
   end;
+end;
+
+// The holder keeps the lock of the VM as long as it runs, so changes of `vm.json` have their own
+procedure ChangeVm(const Name: string; const Change: TVmChange);
+begin
+  CheckVmName(Name);
+  var Lock := TFileLock.Acquire(TPath.ChangeExtension(LockPath(Name), '.config.lock'));
+  try
+    var Vm := LoadVm(Name);
+    Change(Vm);
+    WriteFileAtomic(VmFile(Name, 'vm.json'), TJson.Serialize<TVmConfig>(Vm));
+  finally
+    Lock.Release;
+  end;
+end;
+
+procedure SaveSshPort(const Name: string; Port: Integer);
+begin
+  ChangeVm(
+    Name,
+    procedure(var Vm: TVmConfig)
+    begin
+      Vm.SshPort := Port;
+    end
+  );
+end;
+
+function ChangePorts(
+  const Name: string;
+  const Added: TArray<TPublishedPort>;
+  const Removed: TArray<Integer>
+): TArray<TPublishedPort>;
+begin
+  var Ports: TArray<TPublishedPort> := nil;
+  ChangeVm(
+    Name,
+    procedure(var Vm: TVmConfig)
+    begin
+      Vm.Ports := AddPorts(RemovePorts(Vm.Ports, Removed), Added);
+      Ports := Vm.Ports;
+    end
+  );
+  Result := Ports;
 end;
 
 function IsLocked(const Name: string): Boolean;
@@ -195,6 +246,7 @@ begin
     Result.Ssh.Host := Reply.SshHost;
     Result.Ssh.Port := Reply.SshPort;
     Result.StartedAt := Reply.StartedAt;
+    Result.Ports := Reply.Ports;
   except
     // It has just begun or is ending, or it hangs
     on E: EInOutError do

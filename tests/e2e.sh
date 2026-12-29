@@ -23,23 +23,35 @@ fi
 expect() { # DESCRIPTION EXPECTED ACTUAL
   if [ "$2" = "$3" ]; then echo "ok    $vm: $1"; else echo "FAIL  $vm: $1: expected '$2', got '$3'"; exit 1; fi
 }
+# The server may need a moment to start
+fetch() { curl -s --noproxy '*' --retry 20 --retry-delay 1 --retry-all-errors --max-time 10 "http://127.0.0.1:$1/"; }
 state() { "$P" status "$vm" | sed -n 's/^state: *//p'; }
 
 check() (
   set -eu
   vm=e2e-$(echo "$1" | tr -d .)
-  "$P" create "$vm" --image "$1" --memory 1024 --disk 8 >/dev/null
+  port=$2
+  "$P" create "$vm" --image "$1" --memory 1024 --disk 8 --publish "$port:8000" >/dev/null
   expect 'runs after create' running "$(state)"
   expect 'cloud-init is done' 'status: done' "$("$P" ssh "$vm" -- cloud-init status)"
   expect 'has its name' "$vm" "$("$P" ssh "$vm" -- hostname)"
   expect 'passes the exit code on' 7 "$("$P" ssh "$vm" -- exit 7 || echo $?)"
   expect 'passes the standard input on' given "$(echo 'echo given' | "$P" ssh "$vm" -- bash -s)"
+  serve='mkdir -p www && echo served > www/index.html && sudo systemd-run -q python3 -m http.server -d ~/www 8000'
+  "$P" ssh "$vm" -- "$serve"
+  expect 'publishes a port' served "$(fetch "$port")"
+  "$P" unpublish "$vm" "$port" >/dev/null 2>&1
+  "$P" publish "$vm" "$((port + 1)):8000" >/dev/null 2>&1
+  expect 'changes ports only at the next start' served "$(fetch "$port")"
   "$P" ssh "$vm" -- 'echo kept > file; sync'
   expect 'is not deleted while it runs' refused "$("$P" delete "$vm" 2>/dev/null || echo refused)"
   "$P" stop "$vm" >/dev/null
   expect 'stops' stopped "$(state)"
   "$P" start "$vm" >/dev/null
   expect 'keeps its disk' kept "$("$P" ssh "$vm" -- cat file)"
+  "$P" ssh "$vm" -- "$serve"
+  expect 'publishes the new port' served "$(fetch "$((port + 1))")"
+  expect 'publishes the old port no more' refused "$(curl -s --noproxy '*' "http://127.0.0.1:$port/" || echo refused)"
   holder=$("$P" status "$vm" | sed -n 's/^holder: *process //p')
   kill -9 "$holder"
   sleep 1
@@ -54,7 +66,8 @@ check() (
 
 [ $# -gt 0 ] || set -- debian-13 ubuntu-24.04
 jobs=()
-for image in "$@"; do check "$image" & jobs+=($!); done
+port=${PUYVISOR_E2E_PORT:-18000}
+for image in "$@"; do check "$image" "$port" & jobs+=($!); port=$((port + 2)); done
 result=0
 for job in "${jobs[@]}"; do wait "$job" || result=1; done
 exit $result

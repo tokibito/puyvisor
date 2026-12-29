@@ -5,7 +5,8 @@ unit Puyvisor.Platform;
 interface
 
 uses
-  Puy.Tasks;
+  Puy.Tasks,
+  Puyvisor.Ports;
 
 type
   TMachineSpec = record
@@ -21,6 +22,7 @@ type
     ConsolePath: string;
     // The port of the last time, 0 for none. A platform with ports of its own ignores it
     PreferredSshPort: Integer;
+    Ports: TArray<TPublishedPort>;
   end;
 
   TSshEndpoint = record

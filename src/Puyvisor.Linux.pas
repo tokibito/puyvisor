@@ -28,6 +28,7 @@ uses
   Puy.Process,
   Puy.Tasks,
   Puyvisor.Common,
+  Puyvisor.Ports,
   Puyvisor.Qmp,
   System.Classes,
   System.IOUtils,
@@ -129,6 +130,10 @@ function QemuArguments(const Spec: TMachineSpec; SshPort: Integer; const QmpPath
   string
 >;
 begin
+  var Forwards := Format(',hostfwd=tcp:127.0.0.1:%d-:22', [SshPort]);
+  for var Port in Spec.Ports do
+    Forwards := Forwards +
+        Format(',hostfwd=tcp:%s:%d-:%d', [Port.HostAddress, Port.HostPort, Port.GuestPort]);
   Result := [
     '-name',
     Escape(Spec.Name),
@@ -161,7 +166,7 @@ begin
     'virtio-blk-pci,drive=seed',
     // IPv6 would be another way to the services of the host
     '-netdev',
-    Format('user,id=net,ipv6=off,hostfwd=tcp:127.0.0.1:%d-:22', [SshPort]),
+    'user,id=net,ipv6=off' + Forwards,
     '-device',
     'virtio-net-pci,netdev=net,romfile=',
     '-device',
@@ -178,22 +183,26 @@ begin
   ];
 end;
 
-function IsPortFree(Port: Integer): Boolean;
+// Empty when a program can listen there, else why not
+function PortProblem(const Address: string; Port: Integer): string;
 begin
   try
-    TTcpListener.Listen(TIPEndPoint.Create(TIPAddress.Loopback, Word(Port))).Close;
-    Result := True;
+    TTcpListener.Listen(TIPEndPoint.Create(TIPAddress.Parse(Address), Word(Port))).Close;
+    Result := '';
   except
     on E: ESocketError do
-      Result := False;
+      Result := E.Message;
   end;
 end;
 
-function AnyFreePort: Integer;
+// One that no published port needs
+function AnyFreePort(const Ports: TArray<TPublishedPort>): Integer;
 begin
-  var Listener := TTcpListener.Listen(TIPEndPoint.Create(TIPAddress.Loopback, 0));
-  Result := Listener.LocalEndPoint.Port;
-  Listener.Close;
+  repeat
+    var Listener := TTcpListener.Listen(TIPEndPoint.Create(TIPAddress.Loopback, 0));
+    Result := Listener.LocalEndPoint.Port;
+    Listener.Close;
+  until not HasHostPort(Ports, Result);
 end;
 
 // False while QEMU does not listen yet, and when it has just ended
@@ -223,9 +232,17 @@ begin
   // Another program can take the port between the check and the start
   for var Attempt := 1 to 5 do
   begin
+    // SSH can move to another port, but these cannot
+    for var Published in Spec.Ports do
+    begin
+      var Taken := PortProblem(Published.HostAddress, Published.HostPort);
+      if Taken <> '' then
+        raise EPuyvisor.Create(Format('cannot publish %s: %s', [Published.ToString, Taken]));
+    end;
     var Port := Spec.PreferredSshPort;
-    if (Attempt > 1) or (Port = 0) or not IsPortFree(Port) then
-      Port := AnyFreePort;
+    if (Attempt > 1) or (Port = 0) or HasHostPort(Spec.Ports, Port) or
+        (PortProblem('127.0.0.1', Port) <> '') then
+      Port := AnyFreePort(Spec.Ports);
     DeleteIfExists(QmpPath);
     var Process := TCommand.Create(QemuProgram(Spec.Arch))
         .Args(QemuArguments(Spec, Port, QmpPath))
