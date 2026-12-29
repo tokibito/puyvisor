@@ -21,4 +21,3 @@
 | [013](013-macos-console.md) | macOS で起動の記録を `logs` に出す | 改善 | 低 |
 | [014](014-ssh-while-booting.md) | 起動途中の VM への `ssh` が、何も言わずに失敗することがある | 不具合 | 低 |
 | [015](015-old-documents.md) | 古くなった文書と下調べを整理する | 開発 | 低 |
-| [016](016-ci-virtualbox.md) | Windows の VirtualBox の e2e を手動で動かす | 開発 | 中 |
