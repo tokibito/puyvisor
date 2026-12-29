@@ -4,7 +4,7 @@ Debian と Ubuntu の VM を作り、ヘッドレスで動かし続けるため�
 開発や検証の環境、常駐するサービス、CI の runner など、ふつうの Linux としてお使いください。
 [Puy](https://github.com/puy-lang/puy)（Object Pascal の処理系）の標準機能だけで書いています。
 
-今動くのは Linux（x86_64）と、試験中の Windows（x64。VirtualBox を使うもの）です。Windows の WSL2 を使うものと、
+今動くのは Linux（x86_64）と、試験中の Windows（x64。WSL2 か VirtualBox を使います）です。
 macOS（Virtualization.framework）は予定で、`macos/` はその下調べです。
 
 ## 仮想化の仕組み
@@ -30,7 +30,7 @@ $ sudo apt install qemu-system-x86 qemu-utils openssh-client   # Debian、Ubuntu
 $ sudo usermod -aG kvm "$USER"                                 # /dev/kvm を使えないとき。ログインし直す
 ```
 
-Windows では、代わりに VirtualBox 7 以降を入れます。OpenSSH は Windows に付いています。詳しくは
+Windows では、代わりに WSL2（Windows 11）か VirtualBox 7 以降を使います。OpenSSH は Windows に付いています。詳しくは
 「[Windows で使う](#windows-で使う試験中)」にあります。
 
 ## 入れ方
@@ -160,9 +160,22 @@ $ puyvisor backend virtualbox       # これから作る VM に使うものを�
 | OS | 既定 | ほかに選べるもの |
 | --- | --- | --- |
 | Linux | `qemu`（KVM） | `virtualbox` |
-| Windows | `wsl2`（**まだ使えません**） | `virtualbox` |
+| Windows | `wsl2` | `virtualbox` |
 
 VM は、作ったときのもので動き続けます。後から選び直しても、前に作った VM は変わりません。
+
+### WSL2
+
+- WSL の中に `puyvisor` という専用のディストリビューション（Alpine Linux）を作り、その中の QEMU と KVM で VM を動かします。
+  最初の VM を作るときに自動で用意します。Ubuntu など、ほかのディストリビューションは使わず、変更もしません
+- Windows 11 が要ります。Home でも使えます。WSL がなければ、管理者の PowerShell で
+  `wsl --install --no-distribution` を実行し、Windows を再起動してください
+- `wsl --shutdown` は、動いている VM の電源もいきなり切ります
+- メモリは WSL 全体の上限（既定は PC の半分）の中で分け合います
+- ポートの公開は `127.0.0.1` だけです。ゲストからは Windows の `127.0.0.1` に届きません
+- WSL を有効にすると、VirtualBox が遅くなることがあります。Vagrant などを使う PC では `virtualbox` を選んでください
+- `autostart` はまだ使えません
+- やめるときは、VM をすべて消してから `wsl --unregister puyvisor` を実行します
 
 ### VirtualBox
 
@@ -175,7 +188,7 @@ VM は、作ったときのもので動き続けます。後から選び直し�
 ### Windows で使う（試験中）
 
 ```console
-> puyvisor backend virtualbox
+> puyvisor backend virtualbox        # VirtualBox を使うときだけ
 > puyvisor doctor
 > puyvisor create web --image ubuntu-24.04
 > puyvisor ssh web

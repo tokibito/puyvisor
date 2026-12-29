@@ -203,11 +203,12 @@ function KvmProblem: string;
 begin
   Result := '';
   // The kernel of WSL has KVM as a module that nothing loads by itself
-  for var Args in [
+  var Tries: TArray<TArray<string>> := [
     ['test', '-c', '/dev/kvm'],
     ['modprobe', 'kvm_intel'],
     ['modprobe', 'kvm_amd']
-  ] do
+  ];
+  for var Args in Tries do
     if InDistribution(Args).Stdin(TStdio.Null).Output(False).Status.Success then
       Exit;
   Result := 'KVM does not work in WSL: it needs Windows 11, virtualization turned on in the ' +

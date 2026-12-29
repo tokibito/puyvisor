@@ -1,8 +1,8 @@
 # puyvisor の設計
 
 Debian と Ubuntu の VM を作り、ヘッドレスで常駐させる汎用の道具。ゲストの中で何を動かすかには関わらない。
-Puy 0.4.0 の標準機能だけで書く。今あるのは Linux（x86_64）の QEMU 版と、Windows でも動く VirtualBox 版。
-Windows の WSL2 版と macOS（Virtualization.framework）版は、同じインターフェースの裏に後から足す。
+Puy 0.4.0 の標準機能だけで書く。今あるのは Linux（x86_64）の QEMU 版、Windows の WSL2 版、両方で動く
+VirtualBox 版。macOS（Virtualization.framework）版は、同じインターフェースの裏に後から足す。
 
 選んだ理由とほかの案は [decisions.md](decisions.md) に書く。
 
@@ -81,7 +81,7 @@ systemd ─────────────同じ `run`───────
 - `CheckHost`: 前提の確認
 - `PrepareDisk`: コピーした配布イメージを、指定の大きさのディスクにする（macOS では raw に変える）
 - `StartMachine`: VM を起動し、`IMachine` を返す
-- `Forget`: 仮想化ソフトが覚えている VM を忘れさせる（VM を消すとき）
+- `Forget`: VM のフォルダの外にあるもの（仮想化ソフトの登録、WSL の中のディスク）を片付ける。フォルダを消す前に呼ぶ
 - `Autostart`: 自動起動の設定ファイル（systemd / launchd / タスク スケジューラ）の置き場所、中身、登録の手順
 
 `IMachine` は `RequestStop`、`Kill`、`Exited`（終わりを待つ future）、`Forward`（ゲストのポートにホストから届く場所）、`SshEndpoint`（SSH の
@@ -100,6 +100,25 @@ systemd ─────────────同じ `run`───────
 - ディスクは VDI、種の ISO は CD。どちらも SATA につなぐ。画面は誰も見ないが付ける
 - 転送は NAT の `natpf1`。動いている VM にも足せる
 
+### WSL2
+
+```
+puyvisor run web（Windows の保持プロセス）──子──▶ wsl.exe ──▶ run（シェルスクリプト）──子──▶ QEMU
+        └──────────── wsl.exe の標準入出力が QMP、標準エラーがコンソール ────────────┘
+```
+
+- 専用のディストリビューション `puyvisor` を、ハッシュを固定した Alpine の最小イメージから作り、QEMU を `apk` で入れる。
+  準備の中身を変えたら `SetupVersion` を上げる。済んだ版は、その中の `/etc/puyvisor` にある
+- Windows のドライブと Windows のプログラムの実行は、ディストリビューションから使えないようにする。ファイルは `dd` の
+  標準入力で渡す
+- WSL は、使われていないディストリビューションを自動で終わらせる。`wsl.exe` が VM と同じだけ動くので、それは起きない
+- 保持プロセスが消えると `wsl.exe` も消え、標準入力が閉じる。スクリプトはそれを見て QEMU に `quit` を送る。残ったものは
+  次の起動の前に止める
+- WSL のカーネルでは KVM がモジュールなので、使う前に `modprobe` する
+- QEMU の転送は WSL の `127.0.0.1` で待ち受け、WSL がそれを Windows の `127.0.0.1` につなぐ。つながるまで 1 秒ほど
+  かかるので、その場で足した転送は、つながるのを待ってから返す
+- ディスクは WSL の中の `/var/lib/puyvisor/ID/disk.img`。`ID` は `wsl.id` に書く
+
 ### Windows
 
 - 権限のビットがないので、ユーザーのフォルダの権限に任せる
@@ -114,6 +133,7 @@ systemd ─────────────同じ `run`───────
 
 ```
 images/ID.img, ID.json        照合済みのイメージと、そのハッシュ・取得元・日時
+wsl/                          専用のディストリビューション（WSL2 のときだけ）
 settings.json                 選んだ仕組み（既定のままならない）
 ssh_config                    全 VM への ssh の設定（VM の作成後の最初の起動、ポートの変更、削除で書き直す）
 locks/                        ロック用の空ファイル（消さない）
@@ -122,6 +142,7 @@ vms/NAME/disk.img             ディスク（イメージとは独立。形式�
 vms/NAME/seed.iso             cloud-init の種
 vms/NAME/id_ed25519, known_hosts   この VM 専用の SSH の鍵と、ゲストのホスト鍵
 vms/NAME/console.log, holder.log, qemu.log   ゲストのコンソール、保持プロセス、QEMU の記録
+vms/NAME/wsl.id               WSL の中のディスクの番号（WSL2 のときだけ。`disk.img` はない）
 vms/NAME/virtualbox.id, virtualbox.log, puyvisor-NAME/   VirtualBox での番号、記録、設定（VirtualBox のときだけ）
 vms/NAME/control.sock, qmp.sock    動いている間だけあるソケット（パスは 107 バイトまでなので長さを確かめる）
 ```

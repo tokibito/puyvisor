@@ -102,8 +102,16 @@
 
 ## 15. Windows は WSL2 と VirtualBox から選ぶ。既定は WSL2
 
-- 選んだ案: 既定は OS に付いている WSL2（未実装）。VirtualBox も選べるようにする
+- 選んだ案: 既定は OS に付いている WSL2。VirtualBox も選べるようにする
 - 理由: Windows Home には Hyper-V がない。WSL2 は Home にもあり、Docker Desktop を使う PC では既に動いている。一方で
   WSL2 を有効にすると VirtualBox が遅くなることがあるので、Vagrant などを使う PC には VirtualBox を残す
 - ほかの案: Hyper-V（Home で使えない）。QEMU と WHPX（QEMU を入れてもらう必要がある）。
   WHPX で自作（ネットワークまで作ることになり、保守も重い）
+
+## 16. WSL2 では、専用のディストリビューションの中で QEMU だけを動かす
+
+- 選んだ案: puyvisor は Windows のプログラムのままで、QEMU だけを WSL で動かす。土台は Alpine
+- 理由: 保持プロセス、SSH、プロキシ、VS Code の設定がほかの仕組みと同じになる。専用にすれば、ユーザーの環境を変えず、
+  Windows のファイルからも切り離せる。Alpine なら最初のダウンロードが 4 MB で済む
+- ほかの案: Linux 版の puyvisor を丸ごと WSL で動かす（鍵や設定が WSL の中になり、Windows の VS Code から使いにくい）。
+  ディストリビューションを VM の代わりにする（カーネルとネットワークを共有するので、同じポートを使えない）
