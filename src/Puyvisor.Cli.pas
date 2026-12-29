@@ -21,9 +21,12 @@ uses
   Puyvisor.Platform,
   Puyvisor.Ports,
   Puyvisor.Proxy,
+  Puyvisor.Report,
+  Puyvisor.Skill,
   Puyvisor.Ssh,
   Puyvisor.Vms,
   System.IOUtils,
+  System.JSON,
   System.RegularExpressions,
   System.SysUtils;
 
@@ -80,6 +83,18 @@ type
     [ValueName('SECONDS')]
     [Help('how long to wait for the guest')]
     Timeout: Integer;
+  end;
+
+  TStatusOptions = record
+    [Positional]
+    Name: string;
+    [Help('for programs: also the proxy, and what listens in the guest; all VMs without a name')]
+    Json: Boolean;
+  end;
+
+  TSkillOptions = record
+    [Help('write it to ~/.claude/skills')]
+    Install: Boolean;
   end;
 
   TStartOptions = record
@@ -198,7 +213,7 @@ const
     VMs:
       create NAME           Make a VM, start it and wait until it is set up
       list                  Show the VMs
-      status NAME           Show one VM
+      status NAME           Show one VM (--json: all, for programs)
       start NAME            Start a VM
       stop NAME             Press the power button and wait for the guest to end
       kill NAME             Cut the power
@@ -221,6 +236,7 @@ const
 
     Host:
       backend [NAME]        Show or choose what runs new VMs
+      skill                 Show or install what Claude Code has to know about puyvisor
       doctor                Check what puyvisor needs
 
     Run `puyvisor <command> --help` for the options of a command.
@@ -420,9 +436,9 @@ begin
   LoadVm(Result);
 end;
 
-function Status(const Args: TArray<string>): Integer;
+procedure ShowStatus(const Name: string);
 begin
-  var Vm := LoadVm(VmArgument('status', Args));
+  var Vm := LoadVm(Name);
   var Now := VmStatus(Vm.Name);
   WriteLn('name:    ' + Vm.Name);
   WriteLn('state:   ' + StateText(Now.State));
@@ -444,7 +460,48 @@ begin
   else
     WriteLn('ports:   ' + PortsText(Vm.Ports));
   WriteLn('files:   ' + VmDirectory(Vm.Name));
+end;
+
+function Status(const Args: TArray<string>): Integer;
+begin
+  var Options := Parse<TStatusOptions>('status', Args, Default(TStatusOptions));
+  if Options.Name <> '' then
+    LoadVm(Options.Name)
+  else if not Options.Json then
+    raise EPuyvisor.Create('status needs the name of a VM, or --json for all; see `puyvisor list`');
   Result := 0;
+  if not Options.Json then
+  begin
+    ShowStatus(Options.Name);
+    Exit;
+  end;
+  var Names := VmNames;
+  if Options.Name <> '' then
+    Names := [Options.Name];
+  var Proxy := FindProxy;
+  WriteLn(
+    TJSONObject.Create
+        .AddPair('version', AppVersion)
+        .AddPair('proxy', ReportProxy(Proxy))
+        .AddPair('vms', ReportVms(Names, Proxy))
+        .Format(2)
+  );
+end;
+
+function Skill(const Args: TArray<string>): Integer;
+begin
+  var Options := Parse<TSkillOptions>('skill', Args, Default(TSkillOptions));
+  Result := 0;
+  if not Options.Install then
+  begin
+    Write(SkillText);
+    Exit;
+  end;
+  var Directory := TPath.Combine(TPath.Combine(TPath.GetHomePath, '.claude'), 'skills', 'puyvisor');
+  TDirectory.CreateDirectory(Directory);
+  var Path := TPath.Combine(Directory, 'SKILL.md');
+  TFile.WriteAllText(Path, SkillText);
+  WriteLn('wrote ' + Path + '; Claude Code reads it from its next session on');
 end;
 
 function Start(const Args: TArray<string>): Integer;
@@ -613,6 +670,11 @@ begin
   Initial.Port := 8000;
   Initial.GuestPort := 8080;
   var Options := Parse<TProxyOptions>('proxy', Args, Initial);
+  var Other := FindProxy;
+  if Other.Running then
+    raise EPuyvisor.Create(
+      Format('a proxy runs already, at http://localhost:%d/', [Other.Port])
+    );
   var Listener := TTcpListener.Listen(
     TIPEndPoint.Create(TIPAddress.Loopback, Word(Options.Port))
   );
@@ -625,7 +687,7 @@ begin
       [Options.Port, Options.Port, Options.GuestPort, Options.Port]
     )
   );
-  ServeProxy(Listener, Options.GuestPort);
+  RunProxy(Listener, Options.GuestPort);
   Result := 0;
 end;
 
@@ -690,6 +752,7 @@ begin
     'proxy': Result := Proxy(Rest);
     'autostart': Result := Autostart(Rest);
     'backend': Result := Backend(Rest);
+    'skill': Result := Skill(Rest);
     'doctor': Result := Doctor(Rest);
     'image list': Result := ImageList(Rest);
     'image pull': Result := ImagePull(Rest);

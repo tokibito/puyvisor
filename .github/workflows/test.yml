@@ -46,3 +46,21 @@ jobs:
           & $p backend
           & $p list
           & $p ssh-config
+
+  e2e:
+    # It has KVM, but only root may use it
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PUY_VERSION: 0.4.0
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Puy and QEMU
+        shell: bash
+        run: |
+          curl -fsSL "https://github.com/puy-lang/puy/releases/download/v${PUY_VERSION}/install.sh" | sh
+          echo "$HOME/.puy/bin" >> "$GITHUB_PATH"
+          sudo apt-get update -q
+          sudo apt-get install -yq qemu-system-x86 qemu-utils
+          sudo chmod 666 /dev/kvm
+      - run: tests/e2e.sh

@@ -22,6 +22,8 @@ VirtualBox 版。macOS（Virtualization.framework）版は、同じインター�
 | `puyvisor image remove ID` | 取得したイメージを消す |
 | `puyvisor create NAME --image ID` | VM を作って起動し、初期設定が済むまで待つ |
 | `puyvisor list` / `status NAME` | 一覧 / 1 つの状態 |
+| `puyvisor status [NAME] --json` | プロキシ、VM、VM の中で待ち受けているポートと URL を、プログラム向けに出す |
+| `puyvisor skill` | Claude Code 用の手順書を表示する。`--install` は `~/.claude/skills` に置く |
 | `puyvisor start NAME` | 起動し、SSH でつながるまで待つ |
 | `puyvisor stop NAME` | 電源ボタンを押し、ゲストが終わるのを待つ |
 | `puyvisor kill NAME` | すぐに電源を切る |
@@ -134,6 +136,7 @@ puyvisor run web（Windows の保持プロセス）──子──▶ wsl.exe �
 ```
 images/ID.img, ID.json        照合済みのイメージと、そのハッシュ・取得元・日時
 wsl/                          専用のディストリビューション（WSL2 のときだけ）
+proxy.json, locks/proxy.lock  動いているプロキシのポート（ロックがかかっている間だけ有効）
 settings.json                 選んだ仕組み（既定のままならない）
 ssh_config                    全 VM への ssh の設定（VM の作成後の最初の起動、ポートの変更、削除で書き直す）
 locks/                        ロック用の空ファイル（消さない）

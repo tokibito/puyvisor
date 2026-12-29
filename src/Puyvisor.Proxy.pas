@@ -5,7 +5,8 @@ unit Puyvisor.Proxy;
 interface
 
 uses
-  Puy.Net.Sockets;
+  Puy.Net.Sockets,
+  Puyvisor.Report;
 
 type
   // What a host name means
@@ -22,16 +23,20 @@ function TryParseRoute(const Host: string; DefaultPort: Integer; out Route: TPro
 // The value of `Host` in the head of a request, empty when there is none
 function HostOfRequest(const Head: string): string;
 
-// Serves one connection after the other until the listener is closed
-procedure ServeProxy(const Listener: TTcpListener; DefaultPort: Integer);
+// Serves one connection after the other, and lets FindProxy know. Raises when another proxy runs
+procedure RunProxy(const Listener: TTcpListener; DefaultPort: Integer);
+function FindProxy: TProxyState;
 
 implementation
 
 uses
+  Puy.Json,
+  Puy.Paths,
   Puy.Tasks,
   Puyvisor.Common,
   Puyvisor.Platform,
   Puyvisor.Vms,
+  System.IOUtils,
   System.RegularExpressions,
   System.SysUtils;
 
@@ -313,6 +318,52 @@ begin
         end;
       end
     );
+  end;
+end;
+
+function ProxyLockPath: string;
+begin
+  EnsurePrivateDirectory(LocksDirectory);
+  Result := TPath.Combine(LocksDirectory, 'proxy.lock');
+end;
+
+// It stays after the end of the proxy; the lock tells whether it counts
+function ProxyStatePath: string;
+begin
+  Result := TPath.Combine(DataDirectory, 'proxy.json');
+end;
+
+function FindProxy: TProxyState;
+begin
+  Result := Default(TProxyState);
+  var Lock: TFileLock;
+  if TFileLock.TryAcquireShared(ProxyLockPath, Lock) then
+    Lock.Release
+  else if TFile.Exists(ProxyStatePath) then
+    Result := TJson.Deserialize<TProxyState>(TFile.ReadAllText(ProxyStatePath));
+end;
+
+procedure RunProxy(const Listener: TTcpListener; DefaultPort: Integer);
+begin
+  // FindProxy takes it for a moment, so one try is not enough
+  var Lock: TFileLock;
+  var Tries := 0;
+  while not TFileLock.TryAcquire(ProxyLockPath, Lock) do
+  begin
+    Inc(Tries);
+    if Tries > 20 then
+      raise EPuyvisor.Create('another proxy runs already');
+    Sleep(50);
+  end;
+  try
+    var State := Default(TProxyState);
+    State.Running := True;
+    State.Port := Listener.LocalEndPoint.Port;
+    State.GuestPort := DefaultPort;
+    WriteFileAtomic(ProxyStatePath, TJson.Serialize<TProxyState>(State));
+    ServeProxy(Listener, DefaultPort);
+  finally
+    Lock.Release;
   end;
 end;
 
