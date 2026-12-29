@@ -115,6 +115,10 @@ vms/NAME/control.sock, qmp.sock    動いている間だけあるソケット（
 
 信頼の根は配布元の HTTPS。一覧の GPG 署名は確かめない。
 
+QEMU 以外で動かすときは、配布イメージ（qcow2）を `Puyvisor.Disk` で変換する。VirtualBox には VDI、
+Virtualization.framework には raw を作る。外部のプログラムは使わず、広げる作業も一緒に済ませる。zlib 以外の圧縮、
+暗号化、別のイメージに頼るものは断る。
+
 ## ゲストの初期設定
 
 cloud-init の NoCloud。`user-data` と `meta-data` を入れた ISO 9660（ラベル `cidata`）を
