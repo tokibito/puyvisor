@@ -4,7 +4,7 @@ Debian と Ubuntu の VM を作り、ヘッドレスで常駐させる汎用の�
 Puy 0.4.0 の標準機能だけで書く。今あるのは Linux（x86_64）の QEMU 版、Windows の WSL2 版、両方で動く
 VirtualBox 版、macOS の Virtualization.framework 版。
 
-選んだ理由とほかの案は [decisions.md](decisions.md) に書く。
+選んだ理由とほかの案は [DECISIONS.md](reports/DECISIONS.md) に書く。
 
 ## 前提（Linux）
 

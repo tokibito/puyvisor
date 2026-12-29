@@ -1,70 +1,80 @@
-# puyvisor
+# CLAUDE.md
 
-Debian と Ubuntu の VM を作り、画面なしで動かすコマンド。[Puy](https://github.com/puy-lang/puy)（Object Pascal の処理系）で書く。
-VM の中で [puybox](https://github.com/tokibito/puybox) のコンテナを動かし、VS Code でつなぎ、ホストのブラウザで見る、という
-使い方を主に想定する。ただし VM の用途は問わず、puybox 専用の機能は入れない。
+puyvisor is a command that creates Debian and Ubuntu VMs and runs them without a screen, written in Object Pascal (Puy). The main
+use in mind is to run [puybox](https://github.com/tokibito/puybox) containers in a VM, connect with VS Code, and view them in the
+browser of the host. Still, a VM may be used for anything, so do not add features only for puybox.
 
-## どこに何があるか
+## Commands
 
-| 場所 | 内容 |
-| --- | --- |
-| `README.md` | 使い方。ふるまいを変えたら直す |
-| `docs/design.md` | 今の作り |
-| `docs/decisions.md` | 決めたことと理由。変える前に読み、新しい決定は最後に番号を足して書く |
-| `docs/todo/` | 課題。1 項目 1 ファイル。終わったらその PR で消す |
-| `FRICTION.md` | Puy の不具合と足りないところ |
-| `macos/vz/`、`macos/build.sh` | macOS の補助プログラムとビルド。`macos/` のほかのものは下調べの記録で、使っていない |
+Puy is fixed at 0.4.0 in `puy.toml` (see the README for installing it).
 
-コードは `src/Puyvisor.*.pas`。おおまかな流れは次のとおり。
-
-- `Cli`（コマンド）→ `Vms`（VM のフォルダと状態）→ `Holder`（VM 1 台を持つ常駐プロセス `puyvisor run`）→ `IPlatform` / `IMachine`
-- `Platform` のインターフェースの実装が `Linux`（QEMU）、`Wsl`、`VirtualBox`、`Mac`。どれも「子プロセス 1 つが VM 1 台」で、保持
-  プロセスが消えると VM も終わる。選ぶのは `Host`
-- OS による違いは、できるだけこの 4 つに閉じ込める。ほかで要るときは `Common` の `OnWindows` と `OnMacOS` を使う
-
-## コマンド
-
-Puy は 0.4.0 に固定（`puy.toml`）。入れ方は README にある。
-
-```bash
-puy fmt                                         # 整形
-puy test                                        # 単体テスト
-puy build puyvisor -o dist/puyvisor             # Linux。--target windows-x64、macos-arm64 なども通る
-macos/build.sh                                  # Mac の上でだけ
-tests/e2e.sh                                    # 本物の VM。Linux では KVM と QEMU が要る
-PUYVISOR_E2E_BACKEND=virtualbox tests/e2e.sh    # 別の仕組みで
+```
+puy fmt                                         # format; CI runs `puy fmt --check`
+puy test                                        # unit tests
+puy build puyvisor -o dist/puyvisor             # Linux; also --target windows-x64, macos-arm64 and others
+macos/build.sh                                  # only on a Mac
+tests/e2e.sh                                    # real VMs; needs KVM and QEMU on Linux
+PUYVISOR_E2E_BACKEND=virtualbox tests/e2e.sh    # with another backend
 ```
 
-- **push の前に `puy build` も実行する。** `puy test` は、テストが使わないユニットをコンパイルしない
-- コンパイルが通っても、VM を動かす部分は本物で確かめるまで「動く」と言わない。これまでの不具合の多くは、本物で初めて見つかった
-- PR では GitHub Actions が、Linux と Windows と macOS の単体テスト、Linux の e2e（KVM）を行う。Windows と macOS の VM は
-  動かさない。`Wsl` を変えたら `E2E with WSL2`、`VirtualBox` を変えたら `E2E with VirtualBox`、`Mac` か `macos/vz` を変えたら
-  `E2E with macOS` を、そのブランチで手動で動かす
-- `E2E with VirtualBox` は所有者の作業用の PC、`E2E with macOS` は所有者の Mac（どちらも self-hosted runner）で動く。`push` や
-  `pull_request` では絶対に動かさない。ログは公開されるので、ユーザー名などを出さない。ジョブの後には何も残さない
-- その Mac では、ほかの仕事（UTM の VM、ほかの CI）も動いていて、メモリに余裕がない。VM は 1 台ずつ動かし、自分のもの以外は
-  止めない
-- 公開リポジトリなので、GitHub の標準の runner は無料で使える。名前に `-large` の付くものは有料
+- **Run `puy build` as well before a push.** `puy test` does not compile units that no test uses.
+- Do not say that code which runs VMs "works" because it compiles. Try it with a real VM first; most bugs so far showed up only
+  there.
 
-## Puy の注意
+## Layout
 
-- Delphi や Free Pascal と同じではない。API は記憶で書かず、`puy doc <ユニットか名前>`、`puy help diff <語>`、
-  `puy explain <エラー番号>` で確かめる
-- OS を見分ける条件コンパイルはない。実行時に `TOSVersion` で見る
-- ファイルの権限のビットは Windows で例外になる。作るときは `Common` の `CreatePrivateFile` などを使う
-- `KillOnParentExit` は、macOS では親の強制終了に効かない
+- `src/Puyvisor.*.pas`: the code. `Cli` (commands) → `Vms` (folders and state of the VMs) → `Holder` (`puyvisor run`, the process
+  that stays and holds one VM) → `IPlatform` / `IMachine`.
+- `Linux` (QEMU), `Wsl`, `VirtualBox` and `Mac` implement the interfaces of `Platform`; `Host` chooses one. In each of them, one
+  child process is one VM, and the VM ends when its holder is gone.
+- Keep differences between systems inside these four units where possible. Elsewhere, use `OnWindows` and `OnMacOS` of `Common`.
+- `macos/vz/`, `macos/build.sh`: the helper program for macOS and the build. Except for the `vz.entitlements` it is signed with,
+  the rest of `macos/` is a record of early experiments and not used.
+- `docs/design.md`: how it is built now. `docs/todo/`: open tasks, one file each.
+- `docs/reports/`: decisions, problems of Puy, and the assessment of Puy.
 
-## 書き方
+## CI
 
-- 文書と PR の本文は日本語。コードのコメント、画面に出す文、コミットのメッセージは英語
-- コメントは、コードを見てもわからない理由だけを書く
-- ユーザーに見せる失敗は `EPuyvisor` で投げ、次に何をすればよいかまで書く
-- ゲストやほかのプログラムから来た文字は、`PlainText` を通してから画面に出す
-- README に書く動作は、確かめたものだけにする。確かめていないことは PR に「未確認」と書く
+- Pull requests run the unit tests on Linux, Windows and macOS, and the e2e tests on Linux (KVM). They run no VMs on Windows and
+  macOS. After changing one of these, start its workflow by hand on the branch:
 
-## 安全のための約束
+  | Changed | Workflow |
+  | --- | --- |
+  | `Wsl` | `E2E with WSL2` |
+  | `VirtualBox` | `E2E with VirtualBox` |
+  | `Mac`, `macos/vz` | `E2E with macOS` |
 
-- 自分で作った VM だけに触る。VirtualBox は UUID で指定し、WSL は専用のディストリビューション `puyvisor` だけを使う
-- 待ち受けの既定は `127.0.0.1`。LAN に開くのは、ユーザーがアドレスを書いたときだけ
-- ユーザーの設定（`~/.ssh/config`、systemd、launchd など）は、頼まれたときだけ変えるか、手順を表示するだけにする
-- 所有者の Windows の PC は Vagrant を使っている。WSL を有効にさせず、`puyvisor backend virtualbox` を使う
+- `E2E with VirtualBox` runs on the owner's work PC and `E2E with macOS` on the owner's Mac, both self-hosted runners. **Never let
+  `push` or `pull_request` start them.** Their logs are public, so print no user names or the like, and leave nothing behind after
+  a job.
+- That Mac also does other work (VMs of UTM, other CI) and has little memory to spare. Run one VM at a time, and stop nothing
+  that is not yours.
+- The repository is public, so the standard runners of GitHub are free. Those with `-large` in the name cost money.
+
+## Notes on Puy
+
+- Puy is not the same as Delphi or Free Pascal. Do not write APIs from memory; check with `puy doc <unit or name>`,
+  `puy help diff <word>` and `puy explain <error code>`.
+- There is no conditional compilation by system. Check `TOSVersion` at run time.
+- Permission bits of files raise an exception on Windows. Create files with `CreatePrivateFile` and the like of `Common`.
+- On macOS, `KillOnParentExit` does not work when the parent is killed by force.
+
+## Rules
+
+- Touch only VMs that puyvisor made. Name VirtualBox VMs by UUID, and use only the WSL distribution `puyvisor`.
+- Listen on `127.0.0.1` by default. Open a port to the LAN only when the user has written an address.
+- Change the user's settings (`~/.ssh/config`, systemd, launchd and so on) only when asked to; otherwise just print the steps.
+- The owner's Windows PC uses Vagrant. Do not have WSL enabled there; use `puyvisor backend virtualbox`.
+- Raise `EPuyvisor` for failures that the user sees, and say what to do next.
+- Pass text from guests and other programs through `PlainText` before showing it.
+- Comments give only reasons that the code does not show.
+
+## Documents
+
+- The README, this file, code comments, messages of the program and commit messages are in English. The documents in `docs/`,
+  `macos/NOTES.md` and the descriptions of pull requests are in Japanese.
+- Update the README when behavior changes. Write only what has been confirmed there, and mark the rest as 「未確認」 in the pull
+  request.
+- Read `docs/reports/DECISIONS.md` before changing how something works. Add new decisions at the end with the next number.
+- Record problems of Puy in `docs/reports/FRICTION.md` (`F-nn`) with code to reproduce them.
+- When a task in `docs/todo/` is done, delete its file, and its line in `docs/todo/README.md`, in the same pull request.

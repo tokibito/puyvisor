@@ -12,7 +12,7 @@
 - Linux x64、Windows x64、macOS arm64 と x64 を zip か tar.gz にする。macOS は `puyvisor` と `puyvisor-vz` の 2 つを必ず一緒に入れる
 - `puy licenses --with-text --include-toolchain` が書く著作権表示を同梱する（`puy build` が配布時に求めている）
 - `AppVersion`（`src/Puyvisor.Common.pas`）と `puy.toml` の版が、タグと合っているか確かめる
-- README の「入れ方」を、ダウンロードする手順に書き換える
+- README の「Installation」を、ダウンロードする手順に書き換える
 
 ## 決めること
 

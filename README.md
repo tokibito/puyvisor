@@ -1,152 +1,157 @@
 # puyvisor
 
-Debian と Ubuntu の VM を作り、ヘッドレスで動かし続けるためのコマンドです。VM の用途は問いません。
-開発や検証の環境、常駐するサービス、CI の runner など、ふつうの Linux としてお使いください。
-[Puy](https://github.com/puy-lang/puy)（Object Pascal の処理系）の標準機能だけで書いています。
+A command that creates Debian and Ubuntu VMs and keeps them running without a screen, written in Object Pascal with
+[Puy](https://github.com/puy-lang/puy). Use the VMs as you would any Linux machine: for development and testing, for services
+that run all the time, or as CI runners.
 
-今動くのは Linux（x86_64）と、試験中の Windows（x64。WSL2 か VirtualBox を使います）、macOS（13 以降。
-Virtualization.framework を使います）です。
+> [!NOTE]
+> Linux (x86_64) is the main platform. Support for Windows (x64) and macOS (13 or later) is experimental.
+> There are no releases to download yet, so you need to [build puyvisor from source](#installation).
 
-## 仮想化の仕組み
+## Features
 
-VirtualBox のような手元の VM を、画面なしで、コマンドだけで扱うための道具です。コンテナではなく、VM ごとに独立した
-カーネルと OS が動きます。仮想化そのものは OS の機能に任せ、puyvisor は VM の作成、起動、停止、SSH での接続を受け持ちます。
+- Creates a VM with one command: downloads the image, checks its hash, and waits until the first setup is done
+- Keeps VMs running after you close the terminal, and can start them with the system (Linux and macOS)
+- Connects with SSH using keys made for each VM, also from VS Code
+- Opens web servers in a VM by name, such as `http://web.localhost:8000/`
+- Needs neither root nor changes to the network of the host on Linux
+- Reports its state as JSON, and comes with a skill for Claude Code
 
-| 対象 | 仕組み |
-| --- | --- |
-| CPU とメモリ | KVM。CPU の支援機能（Intel VT-x、AMD-V）を使う完全仮想化で、ゲストの OS に手を加えずに動かします |
-| ディスクとネットワーク | QEMU の virtio デバイス。仮想環境専用のドライバーを使う準仮想化で、ドライバーはゲストの OS に入っています |
+## How it works
 
-CPU のエミュレーション（命令をソフトウェアで真似る方式。QEMU の TCG など）は使いません。そのため、KVM がなければ
-エラーになり、ホストと違う種類の CPU 向けの OS（x86_64 の上の arm64 など）は動きません。
+Each VM has its own kernel and operating system; it is not a container. The virtualization itself is left to software that
+exists for each system, called a backend here. puyvisor creates, starts, stops and connects to the VMs.
 
-## 要るもの
+| Host | Default backend | Alternative |
+| --- | --- | --- |
+| Linux | `qemu` (QEMU with KVM) | `virtualbox` |
+| Windows | `wsl2` (QEMU with KVM inside WSL2) | `virtualbox` |
+| macOS | `vz` (Virtualization.framework) | none |
 
-- `/dev/kvm` を読み書きできる Linux（KVM なしでは動きません）
-- QEMU と OpenSSH のクライアント
+puyvisor never emulates a CPU in software. Without hardware virtualization it stops with an error, and a guest for another
+kind of CPU, such as arm64 on x86_64, does not run.
 
-```console
-$ sudo apt install qemu-system-x86 qemu-utils openssh-client   # Debian、Ubuntu の場合
-$ sudo usermod -aG kvm "$USER"                                 # /dev/kvm を使えないとき。ログインし直す
+## Requirements
+
+**Linux**: read and write access to `/dev/kvm`, QEMU, and the OpenSSH client. On Debian and Ubuntu:
+
+```
+sudo apt install qemu-system-x86 qemu-utils openssh-client
+sudo usermod -aG kvm "$USER"      # if you may not use /dev/kvm; then log in again
 ```
 
-Windows では、代わりに WSL2（Windows 11）か VirtualBox 7 以降を使います。OpenSSH は Windows に付いています。詳しくは
-「[Windows で使う](#windows-で使う試験中)」にあります。
+**Windows**: WSL2 on Windows 11, or VirtualBox 7 or later. See [Windows](#windows-experimental).
 
-macOS では、追加で入れるものはありません。詳しくは「[macOS で使う](#macos-で使う試験中)」にあります。
+**macOS**: nothing else to run VMs. See [macOS](#macos-experimental).
 
-## 入れ方
+## Installation
 
-Puy 0.4.0 で実行ファイルを作ります。
+Install Puy 0.4.0 and build. This is for Linux; [Windows](#windows-experimental) and [macOS](#macos-experimental) are
+described below.
 
-```console
-$ curl -fsSL https://github.com/puy-lang/puy/releases/latest/download/install.sh | PUY_VERSION=0.4.0 sh
-$ puy build puyvisor -o dist/puyvisor
-$ install -D dist/puyvisor ~/.local/bin/puyvisor
-$ puyvisor doctor
+```
+curl -fsSL https://github.com/puy-lang/puy/releases/download/v0.4.0/install.sh | PUY_VERSION=0.4.0 sh
+export PATH="$HOME/.puy/bin:$PATH"
+puy build puyvisor -o dist/puyvisor
+install -D dist/puyvisor ~/.local/bin/puyvisor
+puyvisor doctor
 ```
 
-## VM を使う
+`puyvisor doctor` checks whether this computer has what is needed.
 
-```console
-$ puyvisor create web --image debian-13 --cpus 4 --memory 8192 --disk 40
-$ puyvisor list
-$ puyvisor ssh web
-$ puyvisor ssh web -- 'uname -a; df -h /'
-$ puyvisor ssh web -- sudo bash -s < setup.sh       # 手元のスクリプトをゲストの root で動かす
-$ puyvisor stop web
-$ puyvisor start web
+## Usage
+
+```
+puyvisor create web --image debian-13 --cpus 4 --memory 8192 --disk 40
+puyvisor list
+puyvisor ssh web
+puyvisor ssh web -- 'uname -a; df -h /'
+puyvisor ssh web -- sudo bash -s < setup.sh      # run a local script as root in the guest
+puyvisor stop web
+puyvisor start web
 ```
 
-- `create` は、イメージの取得と照合、VM の作成、起動、cloud-init の完了までを行います。
-  既定は 2 CPU、メモリ 2048 MiB、ディスク 20 GiB です
-- VM は端末を閉じても動き続けます。ただし `start` や `create` で起動した VM は、ホストを停止するとゲストの電源が
-  いきなり切れます。先に `stop` で止めるか、下の「自動起動」を使ってください（自動起動の VM は正常に止まります）
-- `stop` は電源ボタンを押し、ゲストが終わるのを待ちます。終わらないときは `kill` で電源を切ります
-- `delete` は VM をディスクごと消します。動いている VM は断り、`--force` を付けると電源を切ってから消します
-- ゲストのユーザーは `puyvisor`（パスワードなしの sudo）です。ログインの鍵は VM ごとに自動で作ります。
-  自分の鍵でも入りたいときは `create` に `--ssh-key ~/.ssh/id_ed25519.pub` を付けます
-- SSH はホストの `127.0.0.1` だけで待ち受けます。ポートは `list` に出ます
-- うまく起動しないときは `puyvisor logs web`（ゲストのコンソール）と `puyvisor logs web --holder` を見ます
+- `create` uses 2 CPUs, 2048 MiB of memory and a disk of 20 GiB unless you say otherwise.
+- **A VM started with `create` or `start` loses its power abruptly when the host shuts down.** Run `stop` first, or use
+  [autostart](#starting-with-the-system) on Linux, which stops the guest properly.
+- `stop` presses the power button and waits for the guest to finish. If it does not, `kill` cuts the power.
+- `delete` removes the VM with its disk. It refuses a running VM; `--force` cuts the power first.
+- The user in the guest is `puyvisor`, who can use sudo without a password. To log in with a key of your own too, add
+  `--ssh-key ~/.ssh/id_ed25519.pub` to `create`.
+- SSH listens only on `127.0.0.1` of the host. `list` shows the port.
+- If a VM does not start, look at `puyvisor logs web` (the console of the guest) and `puyvisor logs web --holder`.
 
-### イメージ
+### Images
 
-```console
-$ puyvisor image list
-$ puyvisor image pull debian-13     # 最新のものに取り直す
-$ puyvisor image remove debian-13
+```
+puyvisor image list
+puyvisor image pull debian-13        # get the latest one again
+puyvisor image remove debian-13
 ```
 
-`debian-13`、`debian-12`、`ubuntu-26.04`、`ubuntu-24.04` を使えます。Debian は SHA-512、Ubuntu は SHA-256 を
-配布元の一覧と照合します（一覧の GPG 署名は確かめません）。取り直しても、作った VM は変わりません。
+The images are `debian-13`, `debian-12`, `ubuntu-26.04` and `ubuntu-24.04`. Each is compared with the list of hashes of its
+distributor (SHA-512 for Debian, SHA-256 for Ubuntu), but the GPG signature of the list is not checked. Pulling an image
+again does not change existing VMs.
 
-### ネットワーク
+### Publishing ports
 
-- ゲストから外へは NAT でつながります。外からゲストへ届くのは、ホストの `127.0.0.1` からの SSH と、下の方法で
-  公開したポート、`puyvisor proxy` を通した HTTP だけです
-- **ゲストからは、`10.0.2.2` を通してホストの `127.0.0.1` で待ち受けるサービスに届きます。** ホストの LAN 側の
-  アドレスや、同じ LAN の機器にも届きます。信頼できないコードを動かすときは、ゲストの中のファイアウォールなどで
-  断ってください（ゲストの root は、それを外せます）
+A TCP port of the guest can be reached through a port of the host, written as `[ADDRESS:]HOST:GUEST`:
 
-ゲストの TCP のポートは、ホストのポートを通して公開できます。書き方は `[アドレス:]ホストのポート:ゲストのポート` です。
-
-```console
-$ puyvisor create web --publish 8080:80 --publish 8443:443
-$ puyvisor publish web 8000:8000       # 後から足す
-$ puyvisor unpublish web 8443          # ホストのポートを指定してやめる
-$ puyvisor status web                  # 公開しているポートを見る
+```
+puyvisor create web --publish 8080:80 --publish 8443:443
+puyvisor publish web 8000:8000       # add one later
+puyvisor unpublish web 8443          # remove one by the port of the host
+puyvisor status web                  # show the published ports
 ```
 
-- `publish` と `unpublish` は、VM を次に起動したときから効きます。動いている VM は `stop` してから `start` してください
-  （ゲストの中での再起動では変わりません）
-- アドレスを省くと `127.0.0.1` で待ち受け、ホストの中からだけつなげます。`0.0.0.0:8080:80` のように書くと、
-  同じ LAN のほかの機器からもつなげます
-- ゲストのサーバーは、ゲストの `127.0.0.1` だけでなく、`0.0.0.0` などで待ち受けている必要があります
-- ホストのポートがふさがっていると、VM は起動しません。1023 以下のポートは、ふつう root でないと使えません
+- `publish` and `unpublish` take effect the next time the VM starts. Run `stop` and then `start`; a reboot inside the guest
+  is not enough.
+- Without an address, the port listens on `127.0.0.1`, for this computer only. `0.0.0.0:8080:80` opens it to other devices on
+  the LAN as well (not with WSL2).
+- The server in the guest must listen on `0.0.0.0` or similar, not only on the guest's `127.0.0.1`.
+- The VM does not start if a port of the host is already in use. Ports below 1024 usually need root.
 
-### ブラウザで名前を使って開く
+### Opening web servers by name
 
-```console
-$ puyvisor proxy          # Ctrl+C で終わる。待ち受けるポートは --port で変えられる
+```
+puyvisor proxy                       # runs until Ctrl+C; --port changes the port it listens on
 ```
 
-動いている間、`http://VM の名前.localhost:8000/` で、その VM の 8080 番の HTTP サーバーを開けます。ほかのポートは
-`http://3000.web.localhost:8000/` のように名前の前に書きます。`http://localhost:8000/` は VM の一覧です。
+While it runs, `http://web.localhost:8000/` opens the HTTP server on port 8080 of the VM `web`. For another port, put the
+number in front, as in `http://3000.web.localhost:8000/`. `http://localhost:8000/` lists the VMs.
 
-- ポートの公開も、VM の起動し直しも要りません。VM の中でサーバーを起動すれば、すぐに開けます
-- ブラウザの設定は要りません。`.localhost` で終わる名前は、Chrome、Edge、Firefox が自分のコンピューターとみなします
-- ポートを書かないときのゲストのポートは `--guest-port` で変えられます
-- 同時に動かせるプロキシは 1 つです
-- WebSocket も通ります。HTTPS と、ほかのコンピューターからの接続には使えません
-- ゲストのサーバーは `0.0.0.0` などで待ち受けている必要があります。名前を制限するサーバーでは、`web.localhost` のような
-  名前を許可してください
+- There is no need to publish ports or restart the VM. A server can be opened as soon as it runs in the guest.
+- Chrome, Edge and Firefox need no setup, since they treat names that end in `.localhost` as this computer.
+- `--guest-port` changes the port used when the URL names none.
+- WebSocket works. HTTPS and connections from other computers do not. Only one proxy can run at a time.
+- The server must listen on `0.0.0.0` or similar. If it restricts host names, allow names like `web.localhost`.
 
-### VS Code でつなぐ
+### Connecting from VS Code
 
-```console
-$ puyvisor ssh-config --install     # 最初の 1 回だけ
+```
+puyvisor ssh-config --install        # only once
 ```
 
-VS Code に拡張機能の Remote - SSH を入れて「ホストに接続する」を選ぶと、`puyvisor-web` のような名前で VM が出ます。
-ふつうの `ssh puyvisor-web` や `scp` でも同じ名前を使えます。
+With the Remote - SSH extension, choose "Connect to Host" and pick the VM, named like `puyvisor-web`. The same name works with
+`ssh puyvisor-web` and `scp`.
 
-- `~/.ssh/config` の先頭に、puyvisor が書く設定を読む 1 行（`Include`）を足します。やめるときはその行を消してください
-- VM を作ったり消したり、SSH のポートが変わったりすると、設定は自動で変わります。一度も起動していない VM は出ません
-- `--install` を付けなければ、設定を表示するだけです
-- つなぐ前に、VM を `puyvisor start` で起動しておいてください
+- This adds one `Include` line at the top of `~/.ssh/config`. Remove the line to undo it. Without `--install`, the command only
+  prints the settings.
+- The settings follow when VMs are made or deleted, or when their SSH port changes. A VM that has never started is not
+  listed.
+- Start the VM with `puyvisor start` before you connect.
 
-### Claude に案内してもらう
+### Using it with Claude Code and other programs
 
-```console
-$ puyvisor skill --install      # ~/.claude/skills/puyvisor に手順書を置く
+```
+puyvisor skill --install             # writes the skill to ~/.claude/skills/puyvisor
 ```
 
-[Claude Code](https://claude.com/claude-code) に「アプリはどこで見られる？」のように聞くと、VM とアプリの状態を調べて、開く URL や
-次にすることを答えます。puyvisor を動かしているコンピューターで Claude Code を使ってください。puyvisor を新しくしたら、
-もう一度実行すると手順書も新しくなります。
+With this skill (written in Japanese), you can ask [Claude Code](https://claude.com/claude-code) on the same computer something
+like "Where can I see the app?". It looks up the state of the VMs and answers with the URL or the next step. Run the command
+again after updating puyvisor.
 
-状態は `puyvisor status --json` で、ほかのプログラムからも読めます。VM の中で待ち受けているポートと、それをブラウザで
-開く URL も入ります。
+Other programs can read the same state from `puyvisor status --json`, including the ports in use inside the VMs and their URLs:
 
 ```json
 { "proxy": { "running": true, "port": 8000, "url": "http://localhost:8000/" },
@@ -155,134 +160,150 @@ $ puyvisor skill --install      # ~/.claude/skills/puyvisor に手順書を置�
                               "url": "http://web.localhost:8000/" } ] } ] }
 ```
 
-### コンテナを動かす（puybox）
+### Running containers with puybox
 
-[puybox](https://github.com/tokibito/puybox) は、`compose.yaml` のコンテナを Docker なしで動かす道具です。root で動き、
-使い捨ての仮想マシンの中で使うことを勧めているので、puyvisor の VM と組み合わせられます。`compose.yaml` で
-`ports: ["8080:80"]` としたコンテナに、ホストからつなぐ例です。`puyvisor proxy` を使うなら `--publish` は要らず、
-`http://box.localhost:8000/` で開けます。
+[puybox](https://github.com/tokibito/puybox) runs the containers of a `compose.yaml` without Docker. It runs as root and
+recommends a disposable VM, which puyvisor can provide. This example reaches a container that has `ports: ["8080:80"]`; `puybox`
+is its executable for Linux x64.
 
-```console
-$ puyvisor create box --image ubuntu-24.04 --publish 8080:8080
-$ puyvisor ssh box -- 'sudo apt-get update && sudo apt-get install -y iproute2 nftables'
-$ puyvisor ssh box -- 'sudo install /dev/stdin /usr/local/bin/puybox' < puybox   # Linux x64 の実行ファイル
-$ tar c compose.yaml | puyvisor ssh box -- 'mkdir -p app && tar x -C app'
-$ puyvisor ssh box -- 'cd app && sudo puybox up -d'
-$ curl http://127.0.0.1:8080/
+```
+puyvisor create box --image ubuntu-24.04 --publish 8080:8080
+puyvisor ssh box -- 'sudo apt-get update && sudo apt-get install -y iproute2 nftables'
+puyvisor ssh box -- 'sudo install /dev/stdin /usr/local/bin/puybox' < puybox
+tar c compose.yaml | puyvisor ssh box -- 'mkdir -p app && tar x -C app'
+puyvisor ssh box -- 'cd app && sudo puybox up -d'
+curl http://127.0.0.1:8080/
 ```
 
-`compose.yaml` の `ports` に `127.0.0.1:8080:80` のようにアドレスを書くと、ゲストの中からしかつなげません。
+With `puyvisor proxy` you can leave out `--publish` and open `http://box.localhost:8000/`. Do not write an address in `ports`, as
+in `127.0.0.1:8080:80`, or the container can be reached only from inside the guest.
 
-## VM を動かす仕組みを選ぶ
+## Security of the network
 
-```console
-$ puyvisor backend                  # 選べるものを表示する。`*` が今のもの
-$ puyvisor backend virtualbox       # これから作る VM に使うものを選ぶ
+Guests reach the outside through NAT. From the outside, a guest can be reached only by SSH from the host, through published
+ports, and through `puyvisor proxy`. On macOS, the host and the other VMs can also reach it directly by its IP address.
+
+> [!WARNING]
+> **A guest can reach the host and the LAN.** With QEMU on Linux, `10.0.2.2` in the guest leads even to services that listen
+> only on `127.0.0.1` of the host. With the other backends those cannot be reached. Before you run code you do not trust, block
+> this, for example with a firewall in the guest. Note that root in the guest can remove such a firewall.
+
+## Backends
+
+```
+puyvisor backend                     # list the backends; `*` marks the current one
+puyvisor backend virtualbox          # choose the one for new VMs
 ```
 
-| OS | 既定 | ほかに選べるもの |
-| --- | --- | --- |
-| Linux | `qemu`（KVM） | `virtualbox` |
-| Windows | `wsl2` | `virtualbox` |
-| macOS | `vz`（Virtualization.framework） | なし |
-
-VM は、作ったときのもので動き続けます。後から選び直しても、前に作った VM は変わりません。
+A VM keeps the backend it was made with, whatever you choose later.
 
 ### WSL2
 
-- WSL の中に `puyvisor` という専用のディストリビューション（Alpine Linux）を作り、その中の QEMU と KVM で VM を動かします。
-  最初の VM を作るときに自動で用意します。Ubuntu など、ほかのディストリビューションは使わず、変更もしません
-- Windows 11 が要ります。Home でも使えます。WSL がなければ、管理者の PowerShell で
-  `wsl --install --no-distribution` を実行し、Windows を再起動してください
-- `wsl --shutdown` は、動いている VM の電源もいきなり切ります
-- メモリは WSL 全体の上限（既定は PC の半分）の中で分け合います
-- ポートの公開は `127.0.0.1` だけです。ゲストからは Windows の `127.0.0.1` に届きません
-- WSL を有効にすると、VirtualBox が遅くなることがあります。Vagrant などを使う PC では `virtualbox` を選んでください
-- `autostart` はまだ使えません
-- やめるときは、VM をすべて消してから `wsl --unregister puyvisor` を実行します
+- Needs Windows 11; Home works too. If WSL is missing, run `wsl --install --no-distribution` in PowerShell as administrator
+  and restart Windows.
+- puyvisor makes a WSL distribution of its own, named `puyvisor` (Alpine Linux), with the first VM. It does not use or change
+  your other distributions.
+- **Enabling WSL can make VirtualBox slower.** Choose `virtualbox` on a PC that uses Vagrant or similar.
+- `wsl --shutdown` also cuts the power of running VMs.
+- The VMs share the memory limit of WSL, which is half of the PC by default.
+- Ports can be published on `127.0.0.1` only, and `autostart` is not supported yet.
+- To remove everything, delete all VMs and run `wsl --unregister puyvisor`.
 
 ### VirtualBox
 
-- puyvisor が作った VM だけを操作します。Vagrant など、ほかで作った VM には触りません
-- VM は `puyvisor-web` のような名前で VirtualBox の画面にも出ます。画面からは変更しないでください（起動のたびに
-  puyvisor の設定で作り直します）
-- ゲストからホストの `127.0.0.1` には届きません（QEMU では届きます）
-- `autostart` はまだ使えません
+- puyvisor touches only the VMs it made, never those of Vagrant or others.
+- The VMs appear in the VirtualBox window with names like `puyvisor-web`. Do not change them there, since puyvisor sets them up
+  again at each start.
+- `autostart` is not supported yet.
 
-### Windows で使う（試験中）
+### Windows (experimental)
 
-```console
-> puyvisor backend virtualbox        # VirtualBox を使うときだけ
-> puyvisor doctor
-> puyvisor create web --image ubuntu-24.04
-> puyvisor ssh web
+Build `puyvisor.exe` with `puy build puyvisor --target windows-x64`, which also works on Linux. Then, in a terminal on Windows:
+
+```
+puyvisor backend virtualbox          # only to use VirtualBox instead of WSL2
+puyvisor doctor
+puyvisor create web --image ubuntu-24.04
+puyvisor ssh web
 ```
 
-- `puyvisor.exe` は、Linux でも `puy build puyvisor --target windows-x64` で作れます
-- VM は端末を閉じても動き続けます。サインアウトや Windows の終了の前には `puyvisor stop` で止めてください
-- データの置き場所は `%LOCALAPPDATA%\puyvisor` です
+VMs keep running after you close the terminal. Run `puyvisor stop` before you sign out or shut down Windows.
 
-### macOS で使う（試験中）
+### macOS (experimental)
 
-```console
-$ macos/build.sh                    # Puy と、Xcode のコマンドラインツールが要る
-$ dist/macos/puyvisor doctor
-$ dist/macos/puyvisor create web --image ubuntu-24.04
+Building needs Puy and the command line tools of Xcode:
+
+```
+macos/build.sh
+dist/macos/puyvisor doctor
+dist/macos/puyvisor create web --image ubuntu-24.04
 ```
 
-- `puyvisor` と `puyvisor-vz` の 2 つができます。別の場所に置くときは、必ず同じフォルダに入れてください。`puyvisor-vz` は VM を
-  動かす補助プログラムで、仮想化を使う資格を付けて署名してあります
-- Apple Silicon の Mac では、VM もその中のコンテナも arm64 です。コンテナのイメージにも arm64 版が要ります
-- VM は自分の IP アドレスを持ち、ホストとほかの VM から直接届きます。`ssh`、`proxy`、`publish` の使い方はほかの OS と同じです
-- ゲストからは、`192.168.64.1` などを通してホストのサービスに届きます。`127.0.0.1` だけで待ち受けるものには届きません
-- 「ローカルネットワーク」の許可を求められることがあります。拒んでも、macOS に付いている `nc` を通してつながりますが、
-  許可したほうが速く動きます
-- `logs` には、カーネルの起動の記録は出ません。ログインの画面だけが出ます
-- 作った Mac 以外で使うには、Developer ID での署名（`SIGN_AS`）と公証が要ります
+- This makes two programs, `puyvisor` and `puyvisor-vz`. Always keep them in the same folder. `puyvisor-vz` runs the VMs and is
+  signed with the entitlement for virtualization.
+- To use them on another Mac, they need a signature with a Developer ID (`SIGN_AS`) and notarization.
+- On Apple Silicon, the VMs are arm64, and so are the containers in them. Container images need an arm64 version.
+- A guest reaches services of the host through an address such as `192.168.64.1`, unless they listen only on `127.0.0.1`.
+- macOS may ask for access to the local network. puyvisor also works without it, through the `nc` of macOS, but more slowly.
+- `logs` shows only the login screen, not the messages of the kernel.
 
-## 自動起動
+## Starting with the system
 
-```console
-$ puyvisor autostart web -o puyvisor-web.service
+`autostart` writes a service file and prints the commands that register it. It does not register anything itself. The file
+contains the paths of the executable and the data, so run it from where puyvisor is installed, such as `~/.local/bin`. Stop the
+VM with `puyvisor stop web` before you register it.
+
+**Linux** (systemd):
+
+```
+puyvisor autostart web -o puyvisor-web.service
 ```
 
-systemd の設定ファイルを出力し、登録のコマンドを表示します。登録はしません。実行ファイルとデータの場所が
-書き込まれるので、`~/.local/bin` などに置いたものから実行してください。登録する前に `puyvisor stop web` で止めます。
+- `list`, `stop`, `ssh` and the others work as before, but start the VM with `sudo systemctl start puyvisor-web`. A VM started
+  with `puyvisor start` runs outside systemd.
+- After `puyvisor kill`, systemd may take it for a crash and start the VM again. Then stop it with
+  `sudo systemctl stop puyvisor-web`.
 
-登録した後も `list`、`stop`、`ssh` などはそのまま使えます。`puyvisor start` で起動した VM は systemd の管理の外で動くので、
-起動には `sudo systemctl start puyvisor-web` を使ってください。応答しない VM を `puyvisor kill` で止めると、systemd が
-異常終了とみなして起動し直すことがあります。そのときは `sudo systemctl stop puyvisor-web` で止めます。
+Remove the service when you no longer need it, and before you delete the VM:
 
-macOS では launchd の設定ファイルを出力します。ログインしたときに起動します。やめるときは
-`launchctl bootout gui/$(id -u)/puyvisor.web` を実行し、`~/Library/LaunchAgents` のファイルを消します。
-
-Linux でやめるとき、VM を消す前には、登録を外します。
-
-```console
-$ sudo systemctl disable --now puyvisor-web
-$ sudo rm /etc/systemd/system/puyvisor-web.service
-$ sudo systemctl daemon-reload
+```
+sudo systemctl disable --now puyvisor-web
+sudo rm /etc/systemd/system/puyvisor-web.service
+sudo systemctl daemon-reload
 ```
 
-## 置き場所
+**macOS** (launchd): the VM starts when you log in. To remove it, run `launchctl bootout gui/$(id -u)/puyvisor.web` and delete the
+file in `~/Library/LaunchAgents`.
 
-`~/.local/share/puyvisor`（`XDG_DATA_HOME` に従います）。`PUYVISOR_HOME` で変えられます。VM の秘密鍵も入るので、
-自分だけが読める権限にしてあります。
+## Files
 
-## 開発
+Everything is in `~/.local/share/puyvisor` (or under `XDG_DATA_HOME`), and on Windows in `%LOCALAPPDATA%\puyvisor`. Set
+`PUYVISOR_HOME` to use another place. It holds the private keys of the VMs, so on Linux and macOS only you can read it.
 
-```console
-$ puy test            # 単体テスト
-$ puy fmt --check
-$ tests/e2e.sh        # KVM で本物の VM を動かす。実行のたびに新しい置き場所を使い、最後に消す
+## Development
+
+```
+puy fmt --check
+puy test                             # unit tests
+puy build puyvisor -o dist/puyvisor
+tests/e2e.sh                         # real VMs, in a new data folder that is deleted at the end
 ```
 
-e2e は、Windows の Git Bash でも WSL2 と VirtualBox で、macOS でも Virtualization.framework で動きます。GitHub Actions では
-「E2E with WSL2」「E2E with VirtualBox」「E2E with macOS」を手動で実行します。
+- The end-to-end tests also run on macOS, and in Git Bash on Windows with WSL2 or VirtualBox. On GitHub Actions, start "E2E with
+  WSL2", "E2E with VirtualBox" or "E2E with macOS" by hand.
+- `PUYVISOR_E2E_IMAGES=~/.local/share/puyvisor/images tests/e2e.sh` uses the images you already have.
+- `dist/puyvisor` cannot be overwritten while it runs a VM. Build under another name and `mv` it.
 
-e2e は、`PUYVISOR_E2E_IMAGES=~/.local/share/puyvisor/images` を付けると、取得済みのイメージを使います。
-VM が動いている間は `dist/puyvisor` を上書きできないので、別名で作って `mv` してください。
+The other documents are in Japanese:
 
-設計は [docs/design.md](docs/design.md)、決めたことの理由は [docs/decisions.md](docs/decisions.md) にあります。
-残っている課題は [docs/todo](docs/todo/README.md) にあります。
-Puy を使って見つけた不具合と足りない機能は [FRICTION.md](FRICTION.md)、評価は [REPORT.md](REPORT.md) にまとめました。
+| Document | Contents |
+| --- | --- |
+| [design.md](docs/design.md) | How puyvisor is built |
+| [todo](docs/todo/README.md) | Open tasks |
+| [DECISIONS.md](docs/reports/DECISIONS.md) | Decisions and their reasons |
+| [FRICTION.md](docs/reports/FRICTION.md) | Bugs, gaps and rough edges of Puy, with code to reproduce them |
+| [REPORT.md](docs/reports/REPORT.md) | An assessment of Puy, from when only Linux was supported |
+
+## License
+
+[MIT](LICENSE)
