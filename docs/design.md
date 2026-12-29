@@ -29,6 +29,7 @@ macOS（Virtualization.framework）は、同じインターフェースの裏に
 | `puyvisor ssh NAME [-- コマンド]` | ゲストに入る / ゲストでコマンドを動かす |
 | `puyvisor publish NAME [アドレス:]ホスト:ゲスト...` | ゲストの TCP のポートをホストから使えるようにする（次の起動から） |
 | `puyvisor unpublish NAME ホストのポート...` | それをやめる（次の起動から） |
+| `puyvisor ssh-config` | VM につなぐ ssh の設定を表示する。`--install` は `~/.ssh/config` から読むようにする |
 | `puyvisor proxy` | `http://[ポート.]NAME.localhost:8000/` をゲストの HTTP サーバーに振り分ける（終わらせるまで動く） |
 | `puyvisor logs NAME` | ゲストのシリアルコンソールの記録 |
 | `puyvisor run NAME` | VM を持つプロセスを前面で動かす（自動起動の設定から呼ぶ） |
@@ -91,6 +92,7 @@ systemd ─────────────同じ `run`───────
 
 ```
 images/ID.img, ID.json        照合済みのイメージと、そのハッシュ・取得元・日時
+ssh_config                    全 VM への ssh の設定（VM の作成後の最初の起動、ポートの変更、削除で書き直す）
 locks/                        ロック用の空ファイル（消さない）
 vms/NAME/vm.json              CPU、メモリ、前回の SSH のポート、公開するポートなど
 vms/NAME/disk.img             ディスク（イメージとは独立。形式は OS ごとに決める）

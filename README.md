@@ -115,6 +115,20 @@ $ puyvisor proxy          # Ctrl+C で終わる。待ち受けるポートは --
 - ゲストのサーバーは `0.0.0.0` などで待ち受けている必要があります。名前を制限するサーバーでは、`web.localhost` のような
   名前を許可してください
 
+### VS Code でつなぐ
+
+```console
+$ puyvisor ssh-config --install     # 最初の 1 回だけ
+```
+
+VS Code に拡張機能の Remote - SSH を入れて「ホストに接続する」を選ぶと、`puyvisor-web` のような名前で VM が出ます。
+ふつうの `ssh puyvisor-web` や `scp` でも同じ名前を使えます。
+
+- `~/.ssh/config` の先頭に、puyvisor が書く設定を読む 1 行（`Include`）を足します。やめるときはその行を消してください
+- VM を作ったり消したり、SSH のポートが変わったりすると、設定は自動で変わります。一度も起動していない VM は出ません
+- `--install` を付けなければ、設定を表示するだけです
+- つなぐ前に、VM を `puyvisor start` で起動しておいてください
+
 ### コンテナを動かす（puybox）
 
 [puybox](https://github.com/tokibito/puybox) は、`compose.yaml` のコンテナを Docker なしで動かす道具です。root で動き、

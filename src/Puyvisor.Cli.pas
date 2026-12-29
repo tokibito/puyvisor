@@ -20,6 +20,7 @@ uses
   Puyvisor.Images,
   Puyvisor.Ports,
   Puyvisor.Proxy,
+  Puyvisor.Ssh,
   Puyvisor.Vms,
   System.IOUtils,
   System.RegularExpressions,
@@ -149,6 +150,11 @@ type
     GuestPort: Integer;
   end;
 
+  TSshConfigOptions = record
+    [Help('make ~/.ssh/config read it, for VS Code and other programs')]
+    Install: Boolean;
+  end;
+
   TLogsOptions = record
     [Positional]
     [Required]
@@ -182,6 +188,7 @@ const
       kill NAME             Cut the power
       delete NAME           Delete a VM with its disk
       ssh NAME [-- CMD]     Log in to the guest, or run a command there
+      ssh-config            Show the configuration of ssh for the VMs, or install it
       publish NAME PORT...  Reach TCP ports of the guest through the host, as 8080:80
       unpublish NAME PORT...  Undo that for ports of the host
       logs NAME             Show the serial console of the guest
@@ -474,6 +481,24 @@ begin
   Result := 1; // not reached
 end;
 
+function SshConfig(const Args: TArray<string>): Integer;
+begin
+  var Options := Parse<TSshConfigOptions>('ssh-config', Args, Default(TSshConfigOptions));
+  UpdateSshConfig;
+  if Options.Install then
+  begin
+    var Path := TPath.Combine(TPath.GetHomePath, '.ssh', 'config');
+    if IncludeInSshConfig(Path, SshConfigPath) then
+      WriteLn(Path + ' now reads ' + SshConfigPath)
+    else
+      WriteLn(Path + ' reads ' + SshConfigPath + ' already');
+    WriteLn('The VMs are ' + HostAlias('NAME') + ', as in `ssh ' + HostAlias('NAME') + '`');
+  end
+  else
+    Write(TFile.ReadAllText(SshConfigPath));
+  Result := 0;
+end;
+
 procedure ReportPorts(const Name: string; const Ports: TArray<TPublishedPort>);
 begin
   WriteLn(Name + ' publishes ' + PortsText(Ports));
@@ -590,6 +615,7 @@ begin
     'kill': Result := Kill(Rest);
     'delete': Result := Delete(Rest);
     'ssh': Result := Ssh(Rest);
+    'ssh-config': Result := SshConfig(Rest);
     'publish': Result := Publish(Rest);
     'unpublish': Result := Unpublish(Rest);
     'logs': Result := Logs(Rest);
