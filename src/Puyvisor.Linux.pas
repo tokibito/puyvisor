@@ -12,6 +12,7 @@ type
     function CheckHost: TArray<THostCheck>;
     procedure PrepareDisk(const Path: string; SizeGiB: Integer);
     function StartMachine(const Spec: TMachineSpec): IMachine;
+    procedure Forget(const Directory: string);
     function Autostart(const VmName, ProgramPath, DataDirectory: string): TAutostart;
   end;
 
@@ -28,6 +29,7 @@ uses
   Puy.Process,
   Puy.Tasks,
   Puyvisor.Common,
+  Puyvisor.Forwards,
   Puyvisor.Ports,
   Puyvisor.Qmp,
   System.Classes,
@@ -37,8 +39,6 @@ uses
 const
   KvmDevice = '/dev/kvm';
   StartTimeoutMs = 30000;
-  // A web page can make a browser ask for any number of ports
-  MaxForwards = 64;
 
 type
   TQemuMachine = class(TRefObject, IMachine)
@@ -47,10 +47,7 @@ type
     FQmpPath: string;
     FLogPath: string;
     FSshPort: Integer;
-    FPorts: TArray<TPublishedPort>;
-    // The oldest first
-    FForwards: TArray<TPublishedPort>;
-    FForwarding: TMutex;
+    FForwards: TForwards;
     FKilled: Boolean;
     FExited: IFuture<string>;
   public
@@ -191,28 +188,6 @@ begin
   ];
 end;
 
-// Empty when a program can listen there, else why not
-function PortProblem(const Address: string; Port: Integer): string;
-begin
-  try
-    TTcpListener.Listen(TIPEndPoint.Create(TIPAddress.Parse(Address), Word(Port))).Close;
-    Result := '';
-  except
-    on E: ESocketError do
-      Result := E.Message;
-  end;
-end;
-
-// One that no published port needs
-function AnyFreePort(const Ports: TArray<TPublishedPort>): Integer;
-begin
-  repeat
-    var Listener := TTcpListener.Listen(TIPEndPoint.Create(TIPAddress.Loopback, 0));
-    Result := Listener.LocalEndPoint.Port;
-    Listener.Close;
-  until not HasHostPort(Ports, Result);
-end;
-
 // False while QEMU does not listen yet, and when it has just ended
 function QmpAnswers(const Path: string): Boolean;
 begin
@@ -241,16 +216,8 @@ begin
   for var Attempt := 1 to 5 do
   begin
     // SSH can move to another port, but these cannot
-    for var Published in Spec.Ports do
-    begin
-      var Taken := PortProblem(Published.HostAddress, Published.HostPort);
-      if Taken <> '' then
-        raise EPuyvisor.Create(Format('cannot publish %s: %s', [Published.ToString, Taken]));
-    end;
-    var Port := Spec.PreferredSshPort;
-    if (Attempt > 1) or (Port = 0) or HasHostPort(Spec.Ports, Port) or
-        (PortProblem('127.0.0.1', Port) <> '') then
-      Port := AnyFreePort(Spec.Ports);
+    CheckPublishedPorts(Spec.Ports);
+    var Port := ChooseSshPort(IfThen(Attempt = 1, Spec.PreferredSshPort, 0), Spec.Ports);
     DeleteIfExists(QmpPath);
     var Process := TCommand.Create(QemuProgram(Spec.Arch))
         .Args(QemuArguments(Spec, Port, QmpPath))
@@ -280,6 +247,11 @@ begin
       raise EPuyvisor.Create(Format('QEMU ended with %s: %s', [Status.ToString, Log]));
   end;
   raise EPuyvisor.Create('there is no free port for SSH');
+end;
+
+// QEMU knows nothing of a VM that does not run
+procedure TLinuxPlatform.Forget(const Directory: string);
+begin
 end;
 
 // A quoted value of a unit file. systemd replaces `%h` and the like
@@ -358,8 +330,20 @@ begin
   FQmpPath := AQmpPath;
   FLogPath := ALogPath;
   FSshPort := ASshPort;
-  FPorts := APorts;
-  FForwarding := TMutex.Create;
+  FForwards := TForwards.Create(
+    APorts,
+    function(const Port: TPublishedPort): string
+    begin
+      Result := QmpMonitor(
+        AQmpPath,
+        Format('hostfwd_add net tcp:127.0.0.1:%d-:%d', [Port.HostPort, Port.GuestPort])
+      );
+    end,
+    procedure(const Port: TPublishedPort)
+    begin
+      QmpMonitor(AQmpPath, Format('hostfwd_remove net tcp:127.0.0.1:%d', [Port.HostPort]));
+    end
+  );
 end;
 
 procedure TQemuMachine.RequestStop;
@@ -402,48 +386,7 @@ end;
 
 function TQemuMachine.Forward(GuestPort: Integer): TEndpoint;
 begin
-  Result := Default(TEndpoint);
-  Result.Host := '127.0.0.1';
-  FForwarding.Acquire;
-  try
-    for var Known in FForwards do
-      if Known.GuestPort = GuestPort then
-      begin
-        Result.Port := Known.HostPort;
-        Exit;
-      end;
-    if Length(FForwards) >= MaxForwards then
-    begin
-      // Its connections go on
-      QmpMonitor(
-        FQmpPath,
-        Format('hostfwd_remove net tcp:127.0.0.1:%d', [FForwards[0].HostPort])
-      );
-      FForwards := FForwards[1..];
-    end;
-    var Added := Default(TPublishedPort);
-    Added.HostAddress := Result.Host;
-    Added.GuestPort := GuestPort;
-    var Problem := '';
-    // Another program can take the port in between
-    for var Attempt := 1 to 5 do
-    begin
-      Added.HostPort := AnyFreePort(FPorts);
-      Problem := QmpMonitor(
-        FQmpPath,
-        Format('hostfwd_add net tcp:127.0.0.1:%d-:%d', [Added.HostPort, GuestPort])
-      );
-      if Problem = '' then
-      begin
-        FForwards := FForwards + [Added];
-        Result.Port := Added.HostPort;
-        Exit;
-      end;
-    end;
-    raise EPuyvisor.Create('QEMU cannot forward a port: ' + PlainText(Problem));
-  finally
-    FForwarding.Release;
-  end;
+  Result := FForwards.Forward(GuestPort);
 end;
 
 end.

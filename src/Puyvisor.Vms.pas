@@ -16,6 +16,8 @@ type
     Image: string;
     ImageHash: string;
     Arch: string;
+    // What runs it. Empty in those from before there was a choice
+    Backend: string;
     Cpus: Integer;
     MemoryMiB: Integer;
     DiskGiB: Integer;
@@ -84,7 +86,7 @@ procedure KillVm(const Name: string);
 procedure RecordHolder(const Name: string);
 // False when the time is over
 function WaitUntilStopped(const Name: string; Seconds: Integer): Boolean;
-procedure DeleteVm(const Name: string);
+procedure DeleteVm(const Name: string; const Platform: IPlatform);
 
 implementation
 
@@ -100,6 +102,7 @@ uses
   Puyvisor.Ssh,
   System.Generics.Collections,
   System.IOUtils,
+  System.NetEncoding,
   System.RegularExpressions,
   System.SysUtils;
 
@@ -110,13 +113,18 @@ type
     StartId: string;
   end;
 
+  TSpawnedHolder = record
+    Pid: Integer;
+    Ended: TFunc<Boolean>;
+  end;
+
   TVmChange = reference to procedure(var Vm: TVmConfig);
 
 const
   // sun_path has 108 bytes with the zero at its end
   MaxSocketPath = 107;
   LockWaitMs = 3000;
-  HolderStartMs = 60000;
+  HolderStartMs = 120000;
 
 procedure CheckVmName(const Name: string);
 begin
@@ -307,7 +315,7 @@ end;
 
 procedure WritePrivateBytes(const Path: string; const Data: TBytes);
 begin
-  var Stream := TFile.CreateNew(Path, OwnerOnlyFile);
+  var Stream := CreatePrivateFile(Path);
   try
     Stream.WriteBuffer(Data, Length(Data));
   finally
@@ -415,7 +423,7 @@ begin
     Sweep(Vm.Name);
     // The VM gets its name when it is complete
     var Draft := DraftDirectory(Vm.Name);
-    TDirectory.CreateNew(Draft, OwnerOnlyDirectory);
+    CreatePrivateDirectory(Draft);
     try
       FillDirectory(Draft, Vm, Source, Platform, ExtraKeys);
       TDirectory.Move(Draft, VmDirectory(Vm.Name));
@@ -436,6 +444,67 @@ begin
   WriteFileAtomic(VmFile(Name, 'holder.json'), TJson.Serialize<THolderRecord>(Holder));
 end;
 
+// A literal of PowerShell
+function PowerShellQuote(const S: string): string;
+begin
+  Result := #39 + S.Replace(#39, #39#39) + #39;
+end;
+
+// Starts `puyvisor run` so that it goes on when the terminal closes
+function SpawnHolder(const Name, LogPath: string): TSpawnedHolder;
+begin
+  Result := Default(TSpawnedHolder);
+  if not OnWindows then
+  begin
+    var Child := TCommand.CreateSelf
+        .Args(['run', Name])
+        .Env('PUYVISOR_HOME', DataDirectory)
+        .Dir('/')
+        .Stdin(TStdio.Null)
+        .Stdout(TStdio.FromFile(LogPath, True))
+        .Stderr(TStdio.ToStdout)
+        .NewProcessGroup
+        .Spawn;
+    Result.Pid := Integer(Child.Pid);
+    Result.Ended := function: Boolean
+    begin
+      Result := Child.Exited.IsDone;
+    end;
+    Exit;
+  end;
+  // A child would share the console of this program, and end when its window closes.
+  // Only `Start-Process` gives it one of its own that nobody sees
+  var Script := Format(
+    '$ErrorActionPreference = "Stop"; ' +
+        '(Start-Process -PassThru -WindowStyle Hidden -FilePath %s -ArgumentList %s).Id',
+    [
+      PowerShellQuote(GetExecutablePath),
+      PowerShellQuote(Format('run %s --log "%s"', [Name, LogPath]))
+    ]
+  );
+  var Output := TCommand.Create('powershell')
+      .Args([
+        '-NoProfile',
+        '-NonInteractive',
+        '-EncodedCommand',
+        TNetEncoding.Base64.EncodeBytesToString(TEncoding.Unicode.GetBytes(Script))
+            .Replace(#13#10, '')
+            .Replace(#10, '')
+      ])
+      .Env('PUYVISOR_HOME', DataDirectory)
+      .Stdin(TStdio.Null)
+      .Output(False);
+  if not TryStrToInt(Output.StdoutText.Trim, Result.Pid) then
+    raise EPuyvisor.Create('cannot start the process of the VM: ' + Output.StderrText.Trim);
+  var Process: TProcess;
+  // One that has ended by now leaves nothing to open
+  var Found := TProcesses.TryOpen(Result.Pid, Process);
+  Result.Ended := function: Boolean
+  begin
+    Result := not Found or not Process.IsRunning;
+  end;
+end;
+
 procedure StartHolder(const Name: string);
 begin
   // It has the lines of the earlier runs, too: another holder may be writing to it right now
@@ -443,32 +512,22 @@ begin
   var LogStart: Int64 := 0;
   if TFile.Exists(LogPath) then
     LogStart := TFile.GetSize(LogPath);
-  var Holder := TCommand.CreateSelf
-      .Args(['run', Name])
-      .Env('PUYVISOR_HOME', DataDirectory)
-      .Dir('/')
-      .Stdin(TStdio.Null)
-      .Stdout(TStdio.FromFile(LogPath, True))
-      .Stderr(TStdio.ToStdout)
-      .NewProcessGroup
-      .Spawn;
+  var Holder := SpawnHolder(Name, LogPath);
   var Deadline := TInstant.Now.AddMillis(HolderStartMs);
   while True do
   begin
-    var Status: TExitStatus;
-    if Holder.TryWait(Status) then
+    if Holder.Ended() then
     begin
-      var Log := TFile.ReadAllBytes(LogPath)[LogStart..];
+      var Log: TBytes := nil;
+      if TFile.Exists(LogPath) then
+        Log := TFile.ReadAllBytes(LogPath)[LogStart..];
       raise EPuyvisor.Create(
-        Format(
-          'the VM did not start (%s): %s',
-          [Status.ToString, PlainText(TEncoding.UTF8.GetString(Log)).Trim]
-        )
+        'the VM did not start: ' + PlainText(TEncoding.UTF8.GetString(Log)).Trim
       );
     end;
     // Of the holder that this started, not of one that is about to end
     var Vm := VmStatus(Name);
-    if (Vm.State = TVmState.Running) and (Vm.Pid = Integer(Holder.Pid)) then
+    if (Vm.State = TVmState.Running) and (Vm.Pid = Holder.Pid) then
       Exit;
     if TInstant.Now > Deadline then
       raise EPuyvisor.Create('the VM does not start; see ' + LogPath);
@@ -540,7 +599,7 @@ begin
   end;
 end;
 
-procedure DeleteVm(const Name: string);
+procedure DeleteVm(const Name: string; const Platform: IPlatform);
 begin
   CheckVmName(Name);
   var Lock := LockVm(Name);
@@ -548,6 +607,7 @@ begin
     var Found := Sweep(Name);
     if TDirectory.Exists(VmDirectory(Name), False) then
     begin
+      Platform.Forget(VmDirectory(Name));
       // From here on there is no such VM, even if deleting it is cut short
       TDirectory.Move(VmDirectory(Name), TrashDirectory(Name));
       Sweep(Name);

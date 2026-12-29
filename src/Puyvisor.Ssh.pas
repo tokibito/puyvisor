@@ -52,7 +52,8 @@ end;
 // ssh replaces `%h` and the like in file names, and splits a list of them at spaces
 function FileOption(const Path: string): string;
 begin
-  Result := '"' + Path.Replace('%', '%%') + '"';
+  // In quotes a backslash is an escape; Windows takes `/`, too
+  Result := '"' + IfThen(OnWindows, Path.Replace('\', '/'), Path).Replace('%', '%%') + '"';
 end;
 
 function SshCommand(
@@ -65,7 +66,7 @@ begin
   // The configuration and the agent of the user have no say here
   Result := TCommand.Create('ssh').Args([
     '-F',
-    '/dev/null',
+    'none',
     '-o',
     'IdentityFile=' + FileOption(TPath.Combine(Directory, 'id_ed25519')),
     '-o',
@@ -75,7 +76,7 @@ begin
     '-o',
     'UserKnownHostsFile=' + FileOption(TPath.Combine(Directory, 'known_hosts')),
     '-o',
-    'GlobalKnownHostsFile=/dev/null',
+    'GlobalKnownHostsFile=none',
     '-o',
     'StrictHostKeyChecking=yes',
     '-o',
@@ -120,7 +121,7 @@ end;
 
 function IncludeInSshConfig(const ConfigPath, IncludedPath: string): Boolean;
 begin
-  var Line := 'Include "' + IncludedPath + '"';
+  var Line := 'Include "' + IfThen(OnWindows, IncludedPath.Replace('\', '/'), IncludedPath) + '"';
   // As bytes: the file is the user's, in whatever encoding
   var Old: TBytes := nil;
   if TFile.Exists(ConfigPath) then
@@ -128,7 +129,7 @@ begin
   else
   begin
     EnsurePrivateDirectory(TPath.GetDirectoryName(ConfigPath));
-    TFile.CreateNew(ConfigPath, OwnerOnlyFile).Close;
+    CreatePrivateFile(ConfigPath).Close;
   end;
   for var Known in TEncoding.Latin1.GetString(Old).Split([#10]) do
     if Known.Trim = TEncoding.Latin1.GetString(TEncoding.UTF8.GetBytes(Line)) then

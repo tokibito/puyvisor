@@ -168,7 +168,7 @@ begin
           [DiskSize div (1024 * MiB), (Reader.Size + 1024 * MiB - 1) div (1024 * MiB)]
         )
       );
-    var Target := TFile.CreateNew(TargetPath, OwnerOnlyFile);
+    var Target := CreatePrivateFile(TargetPath);
     try
       try
         Write(Reader, Target);

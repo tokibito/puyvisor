@@ -4,8 +4,11 @@ unit Puyvisor.Holder;
 interface
 
 uses
+  Puy.Signals,
   Puyvisor.Platform;
 
+// What makes the holder stop its VM, and the end of its terminal
+function StopSignals: TSignalSet;
 // Runs the VM until it ends. Returns the exit code
 function HoldVm(const Name: string; const Platform: IPlatform): Integer;
 
@@ -15,7 +18,6 @@ uses
   Puy.Net.Sockets,
   Puy.OS,
   Puy.Service,
-  Puy.Signals,
   Puy.Tasks,
   Puyvisor.Common,
   Puyvisor.Control,
@@ -155,7 +157,7 @@ procedure RotateConsole(const Path: string);
 begin
   if TFile.Exists(Path) then
     RenameFile(Path, Path + '.1');
-  TFile.CreateNew(Path, OwnerOnlyFile).Close;
+  CreatePrivateFile(Path).Close;
 end;
 
 function MakeSpec(const Vm: TVmConfig): TMachineSpec;
@@ -173,10 +175,15 @@ begin
   Result.Ports := Vm.Ports;
 end;
 
+function StopSignals: TSignalSet;
+begin
+  Result := [TSignal.sigHup, TSignal.sigInt, TSignal.sigTerm];
+end;
+
 function HoldVm(const Name: string; const Platform: IPlatform): Integer;
 begin
   // The terminal that started the VM may close
-  var Signals := TSignals.Watch([TSignal.sigHup, TSignal.sigInt, TSignal.sigTerm]);
+  var Signals := TSignals.Watch(StopSignals);
   var Vm := LoadVm(Name);
   var Lock := LockVm(Name);
   try
@@ -188,7 +195,8 @@ begin
     var Holder := THolder.Create(Vm.Ports);
     // Before the VM, so that one that hangs at its start can be stopped, too
     var Listener := TUnixListener.Listen(SocketPath);
-    TFile.SetPermissions(SocketPath, OwnerOnlyFile);
+    if not OnWindows then
+      TFile.SetPermissions(SocketPath, OwnerOnlyFile);
     var Server := TTask.Detached(
       procedure
       begin

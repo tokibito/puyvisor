@@ -31,8 +31,11 @@ begin
     WriteFileAtomic(Path, 'one');
     WriteFileAtomic(Path, 'two');
     Assert(TFile.ReadAllText(Path) = 'two');
-    Assert(TFile.GetPermissions(Path) = OwnerOnlyFile);
-    Assert(TFile.GetPermissions(Directory) = OwnerOnlyDirectory);
+    if not OnWindows then
+    begin
+      Assert(TFile.GetPermissions(Path) = OwnerOnlyFile);
+      Assert(TFile.GetPermissions(Directory) = OwnerOnlyDirectory);
+    end;
     Assert(Length(TDirectory.GetFiles(Directory)) = 1);
   finally
     TDirectory.Delete(Directory, True);

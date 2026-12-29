@@ -99,3 +99,11 @@
   古いポートをほかのプログラムが使っていても、VM と取り違えない
 - ほかの案: `ProxyCommand` に puyvisor を書く（ポートを調べ直せるが、接続のたびに中継のプロセスが要り、
   実行ファイルの場所が変わると使えなくなる）
+
+## 15. Windows は WSL2 と VirtualBox から選ぶ。既定は WSL2
+
+- 選んだ案: 既定は OS に付いている WSL2（未実装）。VirtualBox も選べるようにする
+- 理由: Windows Home には Hyper-V がない。WSL2 は Home にもあり、Docker Desktop を使う PC では既に動いている。一方で
+  WSL2 を有効にすると VirtualBox が遅くなることがあるので、Vagrant などを使う PC には VirtualBox を残す
+- ほかの案: Hyper-V（Home で使えない）。QEMU と WHPX（QEMU を入れてもらう必要がある）。
+  WHPX で自作（ネットワークまで作ることになり、保守も重い）

@@ -4,6 +4,7 @@ unit Puyvisor.Common;
 interface
 
 uses
+  System.Classes,
   System.SysUtils;
 
 const
@@ -19,11 +20,18 @@ type
   // A failure to show to the user as it is, without a stack trace
   EPuyvisor = class(Exception);
 
+function OnWindows: Boolean;
+
 // The directory with everything puyvisor keeps
 function DataDirectory: string;
 function ImagesDirectory: string;
 function LocksDirectory: string;
 function VmsDirectory: string;
+
+// A new file or directory that only this user can read. On Windows the directory of the user
+// sees to that, as there are no permission bits
+function CreatePrivateFile(const Path: string): TFileStream;
+procedure CreatePrivateDirectory(const Path: string);
 
 // Creates a directory with mode 0700, and its parents, unless it exists
 procedure EnsurePrivateDirectory(const Path: string);
@@ -42,6 +50,8 @@ function PlainText(const S: string): string;
 
 // Progress and notes go to the standard error, results to the standard output
 procedure Note(const S: string);
+// From now on, notes go to the end of a file
+procedure NoteTo(const Path: string);
 
 implementation
 
@@ -50,12 +60,33 @@ uses
   System.IOUtils,
   System.RegularExpressions;
 
+function OnWindows: Boolean;
+begin
+  Result := TOSVersion.Platform = TOSVersion.TPlatform.pfWindows;
+end;
+
+function CreatePrivateFile(const Path: string): TFileStream;
+begin
+  if OnWindows then
+    Result := TFileStream.Create(Path, fmCreate or fmExclusive)
+  else
+    Result := TFile.CreateNew(Path, OwnerOnlyFile);
+end;
+
+procedure CreatePrivateDirectory(const Path: string);
+begin
+  if OnWindows then
+    TDirectory.CreateDirectory(Path)
+  else
+    TDirectory.CreateNew(Path, OwnerOnlyDirectory);
+end;
+
 function DataDirectory: string;
 begin
   Result := GetEnvironmentVariable('PUYVISOR_HOME');
   if Result <> '' then
     Exit(TPath.GetFullPath(Result));
-  var Base := GetEnvironmentVariable('XDG_DATA_HOME');
+  var Base := GetEnvironmentVariable(IfThen(OnWindows, 'LOCALAPPDATA', 'XDG_DATA_HOME'));
   if not TPath.IsPathRooted(Base) then
   begin
     var Home := TPath.GetHomePath;
@@ -89,7 +120,7 @@ begin
   if (Parent <> '') and (Parent <> Path) then
     EnsurePrivateDirectory(Parent);
   try
-    TDirectory.CreateNew(Path, OwnerOnlyDirectory);
+    CreatePrivateDirectory(Path);
   except
     // Another puyvisor was faster
     on E: EInOutError do
@@ -102,7 +133,7 @@ procedure WriteFileAtomic(const Path, Contents: string);
 begin
   var Temporary := Path + '.' + TCryptoRandom.Token(6) + '.tmp';
   try
-    var Stream := TFile.CreateNew(Temporary, OwnerOnlyFile);
+    var Stream := CreatePrivateFile(Temporary);
     Stream.WriteText(Contents);
     Stream.Close;
     if not RenameFile(Temporary, Path) then
@@ -131,9 +162,20 @@ begin
   Result := TRegEx.Replace(Text, '[\x00-\x08\x0B-\x1F\x7F-\x{9F}]', '');
 end;
 
+var
+  NotePath: string = '';
+
 procedure Note(const S: string);
 begin
-  WriteLn(ErrOutput, S);
+  if NotePath = '' then
+    WriteLn(ErrOutput, S)
+  else
+    TFile.AppendAllText(NotePath, S + #10);
+end;
+
+procedure NoteTo(const Path: string);
+begin
+  NotePath := Path;
 end;
 
 end.
