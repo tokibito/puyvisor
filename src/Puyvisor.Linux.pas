@@ -16,10 +16,13 @@ type
     function Autostart(const VmName, ProgramPath, DataDirectory: string): TAutostart;
   end;
 
-// The arguments of QEMU for a VM
-function QemuArguments(const Spec: TMachineSpec; SshPort: Integer; const QmpPath: string): TArray<
+// The arguments of QEMU for a VM. Qmp is where QEMU talks QMP, as its option takes it
+function QemuArguments(const Spec: TMachineSpec; SshPort: Integer; const Qmp: string): TArray<
   string
 >;
+
+// Whether a program is there. Package is what to install else
+function CheckProgram(const Name, Argument, Package: string): THostCheck;
 
 implementation
 
@@ -131,7 +134,7 @@ begin
   Result := Path.Replace(',', ',,');
 end;
 
-function QemuArguments(const Spec: TMachineSpec; SshPort: Integer; const QmpPath: string): TArray<
+function QemuArguments(const Spec: TMachineSpec; SshPort: Integer; const Qmp: string): TArray<
   string
 >;
 begin
@@ -184,8 +187,19 @@ begin
     '-serial',
     'chardev:console',
     '-qmp',
-    'unix:' + Escape(QmpPath) + ',server=on,wait=off'
+    Qmp
   ];
+end;
+
+procedure QmpExecute(const Path, Command: string);
+begin
+  WithQmp(
+    Path,
+    procedure(const Qmp: TQmpSession)
+    begin
+      Qmp.Execute(Command);
+    end
+  );
 end;
 
 // False while QEMU does not listen yet, and when it has just ended
@@ -220,7 +234,7 @@ begin
     var Port := ChooseSshPort(IfThen(Attempt = 1, Spec.PreferredSshPort, 0), Spec.Ports);
     DeleteIfExists(QmpPath);
     var Process := TCommand.Create(QemuProgram(Spec.Arch))
-        .Args(QemuArguments(Spec, Port, QmpPath))
+        .Args(QemuArguments(Spec, Port, 'unix:' + Escape(QmpPath) + ',server=on,wait=off'))
         .Stdin(TStdio.Null)
         .Stdout(TStdio.FromFile(LogPath))
         .Stderr(TStdio.ToStdout)
@@ -334,14 +348,25 @@ begin
     APorts,
     function(const Port: TPublishedPort): string
     begin
-      Result := QmpMonitor(
+      var Problem := '';
+      WithQmp(
         AQmpPath,
-        Format('hostfwd_add net tcp:127.0.0.1:%d-:%d', [Port.HostPort, Port.GuestPort])
+        procedure(const Qmp: TQmpSession)
+        begin
+          Problem := Qmp.AddForward(Port);
+        end
       );
+      Result := Problem;
     end,
     procedure(const Port: TPublishedPort)
     begin
-      QmpMonitor(AQmpPath, Format('hostfwd_remove net tcp:127.0.0.1:%d', [Port.HostPort]));
+      WithQmp(
+        AQmpPath,
+        procedure(const Qmp: TQmpSession)
+        begin
+          Qmp.RemoveForward(Port);
+        end
+      );
     end
   );
 end;

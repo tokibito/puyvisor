@@ -20,14 +20,14 @@ begin
   Spec.MemoryMiB := 1024;
   Spec.DiskPath := '/a,b/disk.img';
   Spec.Ports := ParsePublishedPorts(['8080:80', '0.0.0.0:8443:443']);
-  var Line := string.Join(' ', QemuArguments(Spec, 2222, '/a,b/qmp.sock'));
+  var Line := string.Join(' ', QemuArguments(Spec, 2222, 'stdio'));
   Assert(Line.Contains('-accel kvm '));
   Assert(not Line.Contains('tcg'));
   Assert(Line.Contains('-smp 3 -m 1024M '));
   Assert(Line.Contains('hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:8080-:80,'));
   Assert(Line.Contains(',hostfwd=tcp:0.0.0.0:8443-:443 '));
   Assert(Line.Contains('file=/a,,b/disk.img'));
-  Assert(Line.Contains('-qmp unix:/a,,b/qmp.sock,server=on,wait=off'));
+  Assert(Line.EndsWith(' -qmp stdio'));
 end;
 
 [Test]
