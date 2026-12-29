@@ -9,9 +9,6 @@ on:
         type: choice
         options: [both, wsl2, virtualbox]
         default: both
-  # To be removed: tries the workflow before it is on the default branch
-  push:
-    branches: [claude/pensive-hawking-jcxqdv]
 
 permissions:
   contents: read

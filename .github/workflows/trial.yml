@@ -1,0 +1,31 @@
+# To be removed: finds out when VirtualBox fails on the runners
+name: Trial
+on:
+  push:
+    branches: [claude/pensive-hawking-jcxqdv]
+permissions:
+  contents: read
+jobs:
+  trial:
+    strategy:
+      fail-fast: false
+      matrix:
+        images: [debian-13, debian-13 ubuntu-24.04]
+        n: [1, 2, 3]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      PUY_VERSION: 0.4.0
+      PUY_ADD_TO_PATH: 0
+      PUYVISOR_E2E_BACKEND: virtualbox
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          (Get-CimInstance Win32_Processor).Name
+          Invoke-RestMethod "https://github.com/puy-lang/puy/releases/download/v$env:PUY_VERSION/install.ps1" | Invoke-Expression
+          "$env:USERPROFILE\.puy\bin" >> $env:GITHUB_PATH
+          choco install virtualbox -y --no-progress | Select-Object -Last 3
+      - shell: bash
+        run: |
+          sed -i 's/tail -n 40 "$log"/grep -E "NEM|VERR|HM:" "$log" | head -40; tail -n 15 "$log"/' tests/e2e.sh
+          tests/e2e.sh ${{ matrix.images }}

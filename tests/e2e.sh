@@ -23,7 +23,14 @@ P=$PWD/dist/puyvisor-e2e$exe
 export PUYVISOR_HOME
 PUYVISOR_HOME=$(mktemp -d "$HOME/.puyvisor-e2e.XXXXXX")
 [ -z "$windows" ] || PUYVISOR_HOME=$(cygpath -m "$PUYVISOR_HOME")
+show_logs() {
+  find "$PUYVISOR_HOME/vms" -name '*.log' 2>/dev/null | while read -r log; do
+    echo "--- $log"
+    tail -n 40 "$log"
+  done
+}
 cleanup() {
+  [ $? = 0 ] || show_logs
   [ -z "${proxy_pid:-}" ] || kill "$proxy_pid" 2>/dev/null || true
   left=
   for n in $("$P" list | tail -n +2 | cut -d" " -f1); do "$P" delete --force "$n" || left="$left $n"; done
