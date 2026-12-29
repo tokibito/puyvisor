@@ -2,6 +2,7 @@
 # Runs real VMs on KVM, or on $PUYVISOR_E2E_BACKEND, one for each image at the same time. Uses a
 # new data directory, with only the downloaded images taken from $PUYVISOR_E2E_IMAGES if that is
 # set, and deletes it. Also runs on macOS and in the Git Bash of Windows.
+# With $PUYVISOR_E2E_ONE_BY_ONE there is only one VM at a time, for a computer that is short of memory.
 # Usage: tests/e2e.sh [IMAGE...]
 set -eu
 cd "$(dirname "$0")/.."
@@ -134,10 +135,15 @@ check() (
 
 [ $# -gt 0 ] || set -- debian-13 ubuntu-24.04
 jobs=()
+result=0
 proxy=${PUYVISOR_E2E_PROXY_PORT:-18100}
 "$P" proxy --port "$proxy" 2>/dev/null & proxy_pid=$!
 port=${PUYVISOR_E2E_PORT:-18000}
-for image in "$@"; do check "$image" "$port" & jobs+=($!); port=$((port + 2)); done
-result=0
-for job in "${jobs[@]}"; do wait "$job" || result=1; done
+for image in "$@"; do
+  check "$image" "$port" & job=$!
+  if [ -n "${PUYVISOR_E2E_ONE_BY_ONE:-}" ]; then wait "$job" || result=1; else jobs+=("$job"); fi
+  port=$((port + 2))
+done
+# bash 3 of macOS takes an empty array for an unset one
+for job in ${jobs[@]+"${jobs[@]}"}; do wait "$job" || result=1; done
 exit $result

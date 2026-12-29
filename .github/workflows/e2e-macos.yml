@@ -14,10 +14,12 @@ jobs:
   macos:
     # The Macs of GitHub with Apple silicon are VMs, which cannot run VMs
     runs-on: [self-hosted, macOS]
-    timeout-minutes: 12
+    timeout-minutes: 30
     env:
       # Keep in step with `toolchain` in puy.toml
       PUY_VERSION: 0.4.0
+      # This Mac has other work, and little memory left
+      PUYVISOR_E2E_ONE_BY_ONE: 1
     steps:
       - uses: actions/checkout@v7
       - name: Install Puy
@@ -31,26 +33,4 @@ jobs:
       - name: Run the VMs
         shell: bash
         run: |
-          sw_vers
-          uname -m
-          # To be removed: does the caching of the disk matter? a: as it is, b: cached
-          macos/build.sh dist/a
-          perl -0pi -e 's/readOnly:readOnly\n/readOnly:readOnly cachingMode:VZDiskImageCachingModeCached synchronizationMode:VZDiskImageSynchronizationModeFull\n/' macos/vz/puyvisor-vz.m
-          git diff --stat
-          macos/build.sh dist/b
-          export PUYVISOR_HOME=$(mktemp -d "$HOME/.puyvisor-e2e.XXXXXX")
-          trap 'for n in $(dist/a/puyvisor list | tail -n +2 | cut -d" " -f1); do dist/a/puyvisor delete --force $n; done; rm -rf "$PUYVISOR_HOME"' EXIT
-          one() {
-            local P=$PWD/dist/$1/puyvisor n=$1$3-${2%%-*} code=0 out log
-            log=$("$P" create "$n" --image "$2" --memory 1024 --disk 8 --timeout 60 2>&1 | tail -3)
-            out=$("$P" ssh "$n" -- 'cloud-init status; sudo dmesg | grep -i -E "i/o error|ext4-fs (error|warning)|corrupt|panic|Oops|segfault" | head -5' 2>&1) || code=$?
-            if [ "$out" = 'status: done' ]; then echo "GOOD $n"; else echo "BAD $n: code $code, '$out' / $log"; fi
-            "$P" delete --force "$n" >/dev/null 2>&1
-          }
-          set +e
-          one a debian-13 0; one b ubuntu-24.04 0
-          for r in 1 2 3 4 5; do
-            for x in a b; do one $x ubuntu-24.04 $r & one $x debian-13 $r & done
-            wait
-            sysctl -n vm.loadavg
-          done
+          tests/e2e.sh
