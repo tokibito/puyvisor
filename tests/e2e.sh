@@ -10,6 +10,7 @@ P=$PWD/dist/puyvisor-e2e
 export PUYVISOR_HOME
 PUYVISOR_HOME=$(mktemp -d "$HOME/.puyvisor-e2e.XXXXXX")
 cleanup() {
+  [ -z "${proxy_pid:-}" ] || kill "$proxy_pid" 2>/dev/null || true
   left=
   for n in $("$P" list | tail -n +2 | cut -d" " -f1); do "$P" delete --force "$n" || left="$left $n"; done
   if [ -z "$left" ]; then rm -rf "$PUYVISOR_HOME"; else echo "could not delete$left in $PUYVISOR_HOME" >&2; fi
@@ -24,7 +25,7 @@ expect() { # DESCRIPTION EXPECTED ACTUAL
   if [ "$2" = "$3" ]; then echo "ok    $vm: $1"; else echo "FAIL  $vm: $1: expected '$2', got '$3'"; exit 1; fi
 }
 # The server may need a moment to start
-fetch() { curl -s --noproxy '*' --retry 20 --retry-delay 1 --retry-all-errors --max-time 10 "http://127.0.0.1:$1/"; }
+fetch() { curl -s --noproxy '*' --retry 20 --retry-delay 1 --retry-all-errors --max-time 10 "http://${2:-127.0.0.1}:$1/"; }
 state() { "$P" status "$vm" | sed -n 's/^state: *//p'; }
 
 check() (
@@ -42,6 +43,7 @@ check() (
   expect 'publishes a port' served "$(fetch "$port")"
   "$P" unpublish "$vm" "$port" >/dev/null 2>&1
   "$P" publish "$vm" "$((port + 1)):8000" >/dev/null 2>&1
+  expect 'is reached by name' served "$(fetch "$proxy" "8000.$vm.localhost")"
   expect 'changes ports only at the next start' served "$(fetch "$port")"
   "$P" ssh "$vm" -- 'echo kept > file; sync'
   expect 'is not deleted while it runs' refused "$("$P" delete "$vm" 2>/dev/null || echo refused)"
@@ -66,6 +68,8 @@ check() (
 
 [ $# -gt 0 ] || set -- debian-13 ubuntu-24.04
 jobs=()
+proxy=${PUYVISOR_E2E_PROXY_PORT:-18100}
+"$P" proxy --port "$proxy" 2>/dev/null & proxy_pid=$!
 port=${PUYVISOR_E2E_PORT:-18000}
 for image in "$@"; do check "$image" "$port" & jobs+=($!); port=$((port + 2)); done
 result=0

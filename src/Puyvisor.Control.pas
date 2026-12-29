@@ -11,8 +11,10 @@ uses
 
 type
   TControlRequest = record
-    // `status`, `stop` or `kill`
+    // `status`, `stop`, `kill` or `forward`
     Command: string;
+    // For `forward`: the port of the guest
+    Port: Integer;
   end;
 
   TControlReply = record
@@ -24,13 +26,16 @@ type
     SshHost: string;
     SshPort: Integer;
     Ports: TArray<TPublishedPort>;
+    // For `forward`
+    ForwardHost: string;
+    ForwardPort: Integer;
     StartedAt: string;
   end;
 
   TControlHandler = reference to function(const Request: TControlRequest): TControlReply;
 
 // Raises ESocketError when nobody listens
-function AskHolder(const SocketPath, Command: string): TControlReply;
+function AskHolder(const SocketPath, Command: string; Port: Integer = 0): TControlReply;
 
 // Answers one connection after the other until the listener is closed
 procedure ServeControl(const Listener: TUnixListener; const Handler: TControlHandler);
@@ -51,7 +56,7 @@ begin
   Client.WriteText(Line + #10, TEncoding.UTF8);
 end;
 
-function AskHolder(const SocketPath, Command: string): TControlReply;
+function AskHolder(const SocketPath, Command: string; Port: Integer): TControlReply;
 begin
   var Client := TUnixClient.Connect(SocketPath, TimeoutMs);
   try
@@ -59,6 +64,7 @@ begin
     Client.WriteTimeout := TimeoutMs;
     var Request := Default(TControlRequest);
     Request.Command := Command;
+    Request.Port := Port;
     SendLine(Client, TJson.Serialize<TControlRequest>(Request));
     var Line := TStreamReader.Create(Client).ReadLine;
     // It ended between the connection and the answer

@@ -17,7 +17,7 @@ function HostAlias(const VmName: string): string;
 // empty for a login. Interactive leaves it to ssh whether there is a terminal
 function SshCommand(
   const VmName, Directory: string;
-  const Endpoint: TSshEndpoint;
+  const Endpoint: TEndpoint;
   const RemoteCommand: string;
   Interactive: Boolean
 ): TCommand;
@@ -51,7 +51,7 @@ end;
 
 function SshCommand(
   const VmName, Directory: string;
-  const Endpoint: TSshEndpoint;
+  const Endpoint: TEndpoint;
   const RemoteCommand: string;
   Interactive: Boolean
 ): TCommand;

@@ -29,6 +29,7 @@ macOS（Virtualization.framework）は、同じインターフェースの裏に
 | `puyvisor ssh NAME [-- コマンド]` | ゲストに入る / ゲストでコマンドを動かす |
 | `puyvisor publish NAME [アドレス:]ホスト:ゲスト...` | ゲストの TCP のポートをホストから使えるようにする（次の起動から） |
 | `puyvisor unpublish NAME ホストのポート...` | それをやめる（次の起動から） |
+| `puyvisor proxy` | `http://[ポート.]NAME.localhost:8000/` をゲストの HTTP サーバーに振り分ける（終わらせるまで動く） |
 | `puyvisor logs NAME` | ゲストのシリアルコンソールの記録 |
 | `puyvisor run NAME` | VM を持つプロセスを前面で動かす（自動起動の設定から呼ぶ） |
 | `puyvisor autostart NAME` | systemd の設定ファイルを出力する。登録はしない |
@@ -49,7 +50,8 @@ systemd ─────────────同じ `run`───────
   端末を閉じたときの SIGHUP も無視する
 - 同じ VM を二重に起動しないよう、`locks/vm-NAME.lock` を OS のファイルロックで持つ。
   プロセスが強制終了されても OS がロックを外すので、残骸の掃除は要らない
-- CLI との会話は `control.sock`（UNIX ソケット、1 行 1 件の JSON）。`status`、`stop`、`kill` の 3 つ。
+- CLI との会話は `control.sock`（UNIX ソケット、1 行 1 件の JSON）。`status`、`stop`、`kill` と、
+  ゲストのポートへの転送を足す `forward`。
   古いソケットのファイルは、ロックを取った後に消してから待ち受ける
 - `control.sock` は VM を起動する前に開く。起動中に受けた `stop` と `kill` は、起動した直後に行う
 - 保持プロセスが答えなくなったら、`kill` は `holder.json` の番号と開始の印で本人を確かめて強制終了する。QEMU も一緒に終わる
@@ -79,7 +81,7 @@ systemd ─────────────同じ `run`───────
 - `StartMachine`: VM を起動し、`IMachine` を返す
 - `Autostart`: 自動起動の設定ファイル（systemd / launchd / タスク スケジューラ）の置き場所、中身、登録の手順
 
-`IMachine` は `RequestStop`、`Kill`、`Exited`（終わりを待つ future）、`SshEndpoint`（SSH の
+`IMachine` は `RequestStop`、`Kill`、`Exited`（終わりを待つ future）、`Forward`（ゲストのポートにホストから届く場所）、`SshEndpoint`（SSH の
 ホストとポート）を持つ。macOS の拡張の
 `TVzMachine` と同じ粒度にしてある。保持プロセス、イメージ、初期設定、CLI は OS を知らない。
 
