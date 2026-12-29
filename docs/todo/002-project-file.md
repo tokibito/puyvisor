@@ -30,4 +30,4 @@ run = "cd app && sudo puybox up -d"    # 起動のたびに
 - VM の名前。プロジェクトごとに名前がぶつからないようにするか
 - `provision` を終えたことをどこに記録するか
 
-puybox 専用の項目は作らない（`docs/decisions.md` の 12）。README に、puybox を入れて起動する例を載せる。
+puybox 専用の項目は作らない（`docs/reports/DECISIONS.md` の 12）。README に、puybox を入れて起動する例を載せる。

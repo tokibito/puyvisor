@@ -9,4 +9,4 @@
 - puybox に `ps --json` を足す
 - できたら、puyvisor の手順書（`src/Puyvisor.Skill.pas`）の `puybox ps` を置き換える
 
-puyvisor の `status --json` に puybox の状態は入れない（`docs/decisions.md` の 17）。
+puyvisor の `status --json` に puybox の状態は入れない（`docs/reports/DECISIONS.md` の 17）。
