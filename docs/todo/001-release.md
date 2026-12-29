@@ -8,14 +8,9 @@
 
 ## やること
 
-- README の「Installation」と、Windows と macOS の節を、ダウンロードする手順に書き換える。冒頭の「リリースはまだない」も消す
-- macOS は ad-hoc 署名なので、`curl` で落とす手順にする（ブラウザで落とすと Gatekeeper に止められるはず。未確認）
 - `v0.1.0` のタグを付ける
-- リリースからダウンロードしたもので、VM を作れることを確かめる
-
-## 決めること
-
-- Windows の署名。ないと SmartScreen の警告が出る。まずは警告の越え方を README に書くだけでよいか
+- README の「Installation」のとおりにダウンロードして、VM を作れることを確かめる。Windows の SmartScreen の警告と、macOS で
+  ブラウザから落としたときの Gatekeeper の動きも見て、README と違えば直す
 
 ## 終わりの条件
 

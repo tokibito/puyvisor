@@ -221,4 +221,4 @@ Puy で書き、読み取り専用のディスクとしてつなぐ。
 - ファイル名に版を入れないので、`releases/latest/download/ファイル名` がいつも最新を指す
 - `v0.2.0-rc.1` のように `-` を含む版は、プレリリースになる
 - Linux の arm64 版は作らない。Linux の仕組みが x86_64 の QEMU だけのため
-- macOS は ad-hoc 署名で配る（DECISIONS の 21）。Windows の署名はしていない（[001](todo/001-release.md)）
+- macOS は ad-hoc 署名、Windows は未署名で配る（DECISIONS の 21 と 22）
