@@ -1,27 +1,35 @@
 #!/bin/bash
 # Runs real VMs on KVM, or on $PUYVISOR_E2E_BACKEND, one for each image at the same time. Uses a
 # new data directory, with only the downloaded images taken from $PUYVISOR_E2E_IMAGES if that is
-# set, and deletes it. Also runs in the Git Bash of Windows.
+# set, and deletes it. Also runs on macOS and in the Git Bash of Windows.
 # With $PUYVISOR_E2E_ROOT, the data directories are made there, and those that runs which were cut
 # short have left there are deleted first, with their VMs. `--clean` does only that.
+# With $PUYVISOR_E2E_ONE_BY_ONE there is only one VM at a time, for a computer that is short of memory.
 # Usage: tests/e2e.sh [IMAGE... | --clean]
 set -eu
 cd "$(dirname "$0")/.."
 mkdir -p dist
 windows=
-exe=
+program=dist/puyvisor-e2e
+default=qemu
 case $(uname -s) in
   MINGW* | MSYS*)
     windows=1
-    exe=.exe
+    program=$program.exe
+    default=wsl2
     # Commands for a guest are not paths to translate
     export MSYS_NO_PATHCONV=1 WSL_UTF8=1
     # The ssh of Windows, as outside of Git Bash
     PATH=$(cygpath -u "$SYSTEMROOT")/System32/OpenSSH:$PATH
     ;;
+  Darwin)
+    # Next to its helper. Not in dist/macos, from where VMs may be running
+    program=dist/macos-e2e/puyvisor
+    default=vz
+    ;;
 esac
-puy build puyvisor -o "dist/puyvisor-e2e$exe" >/dev/null
-P=$PWD/dist/puyvisor-e2e$exe
+if [ "$default" = vz ]; then macos/build.sh dist/macos-e2e; else puy build puyvisor -o "$program" >/dev/null; fi
+P=$PWD/$program
 export PUYVISOR_HOME
 root=${PUYVISOR_E2E_ROOT:-}
 [ -z "$windows" ] || [ -z "$root" ] || root=$(cygpath -m "$root")
@@ -54,7 +62,7 @@ PUYVISOR_HOME=$(mktemp -d "${root:-$HOME}/.puyvisor-e2e.XXXXXX")
 [ -z "$windows" ] || PUYVISOR_HOME=$(cygpath -m "$PUYVISOR_HOME")
 trap cleanup EXIT
 [ -z "${PUYVISOR_E2E_BACKEND:-}" ] || "$P" backend "$PUYVISOR_E2E_BACKEND" >/dev/null
-backend=${PUYVISOR_E2E_BACKEND:-$([ -n "$windows" ] && echo wsl2 || echo qemu)}
+backend=${PUYVISOR_E2E_BACKEND:-$default}
 if [ -n "${PUYVISOR_E2E_IMAGES:-}" ]; then
   mkdir -m 700 "$PUYVISOR_HOME/images"
   cp "$PUYVISOR_E2E_IMAGES"/*.img "$PUYVISOR_E2E_IMAGES"/*.json "$PUYVISOR_HOME/images/"
@@ -79,6 +87,8 @@ machines() {
       found=$(wsl -d puyvisor --cd / --exec ps -o args) || return
       echo "$found" | grep -c "^qemu-system-x86_64 -name $vm " || true
       ;;
+    # The pgrep of macOS cannot count
+    vz) pgrep -f "puyvisor-vz .*$PUYVISOR_HOME/vms/$vm/" | wc -l | tr -d ' ' ;;
     *) pgrep -fc "^qemu-system-x86_64 -name $vm " || true ;;
   esac
 }
@@ -139,10 +149,15 @@ check() (
 
 [ $# -gt 0 ] || set -- debian-13 ubuntu-24.04
 jobs=()
+result=0
 proxy=${PUYVISOR_E2E_PROXY_PORT:-18100}
 "$P" proxy --port "$proxy" 2>/dev/null & proxy_pid=$!
 port=${PUYVISOR_E2E_PORT:-18000}
-for image in "$@"; do check "$image" "$port" & jobs+=($!); port=$((port + 2)); done
-result=0
-for job in "${jobs[@]}"; do wait "$job" || result=1; done
+for image in "$@"; do
+  check "$image" "$port" & job=$!
+  if [ -n "${PUYVISOR_E2E_ONE_BY_ONE:-}" ]; then wait "$job" || result=1; else jobs+=("$job"); fi
+  port=$((port + 2))
+done
+# bash 3 of macOS takes an empty array for an unset one
+for job in ${jobs[@]+"${jobs[@]}"}; do wait "$job" || result=1; done
 exit $result

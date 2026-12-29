@@ -277,8 +277,8 @@ $ puy fmt --check
 $ tests/e2e.sh        # KVM で本物の VM を動かす。実行のたびに新しい置き場所を使い、最後に消す
 ```
 
-e2e は Windows の Git Bash でも、WSL2 と VirtualBox で動きます。GitHub Actions では「E2E with WSL2」と「E2E with VirtualBox」を
-手動で実行します。
+e2e は、Windows の Git Bash でも WSL2 と VirtualBox で、macOS でも Virtualization.framework で動きます。GitHub Actions では
+「E2E with WSL2」「E2E with VirtualBox」「E2E with macOS」を手動で実行します。
 
 e2e は、`PUYVISOR_E2E_IMAGES=~/.local/share/puyvisor/images` を付けると、取得済みのイメージを使います。
 VM が動いている間は `dist/puyvisor` を上書きできないので、別名で作って `mv` してください。

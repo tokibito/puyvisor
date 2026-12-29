@@ -31,17 +31,19 @@ puy fmt                                         # 整形
 puy test                                        # 単体テスト
 puy build puyvisor -o dist/puyvisor             # Linux。--target windows-x64、macos-arm64 なども通る
 macos/build.sh                                  # Mac の上でだけ
-tests/e2e.sh                                    # 本物の VM。KVM と QEMU が要る
+tests/e2e.sh                                    # 本物の VM。Linux では KVM と QEMU が要る
 PUYVISOR_E2E_BACKEND=virtualbox tests/e2e.sh    # 別の仕組みで
 ```
 
 - **push の前に `puy build` も実行する。** `puy test` は、テストが使わないユニットをコンパイルしない
 - コンパイルが通っても、VM を動かす部分は本物で確かめるまで「動く」と言わない。これまでの不具合の多くは、本物で初めて見つかった
 - PR では GitHub Actions が、Linux と Windows と macOS の単体テスト、Linux の e2e（KVM）を行う。Windows と macOS の VM は
-  動かさない。`Wsl` を変えたら `E2E with WSL2`、`VirtualBox` を変えたら `E2E with VirtualBox` を、そのブランチで手動で動かす。
-  `Mac` を変えたら、一時的なジョブか実機で確かめる（`docs/todo/011-ci-real-vms.md`）
-- `E2E with VirtualBox` は所有者の作業用の PC（self-hosted runner）で動く。`push` や `pull_request` では絶対に動かさない。ログは
-  公開されるので、ユーザー名などを出さない
+  動かさない。`Wsl` を変えたら `E2E with WSL2`、`VirtualBox` を変えたら `E2E with VirtualBox`、`Mac` か `macos/vz` を変えたら
+  `E2E with macOS` を、そのブランチで手動で動かす
+- `E2E with VirtualBox` は所有者の作業用の PC、`E2E with macOS` は所有者の Mac（どちらも self-hosted runner）で動く。`push` や
+  `pull_request` では絶対に動かさない。ログは公開されるので、ユーザー名などを出さない。ジョブの後には何も残さない
+- その Mac では、ほかの仕事（UTM の VM、ほかの CI）も動いていて、メモリに余裕がない。VM は 1 台ずつ動かし、自分のもの以外は
+  止めない
 - 公開リポジトリなので、GitHub の標準の runner は無料で使える。名前に `-large` の付くものは有料
 
 ## Puy の注意

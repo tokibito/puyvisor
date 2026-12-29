@@ -44,10 +44,14 @@ static NSURL *url_of(NSString *path) { return [NSURL fileURLWithPath:path]; }
 
 static VZStorageDeviceConfiguration *storage(NSString *path, BOOL readOnly) {
   NSError *error = nil;
-  VZDiskImageStorageDeviceAttachment *image =
-      [[VZDiskImageStorageDeviceAttachment alloc] initWithURL:url_of(path)
-                                                     readOnly:readOnly
-                                                        error:&error];
+  /* With the automatic caching, the disks of Linux guests get corrupted at times:
+   * https://github.com/utmapp/UTM/pull/5919, https://github.com/lima-vm/lima/pull/2026 */
+  VZDiskImageStorageDeviceAttachment *image = [[VZDiskImageStorageDeviceAttachment alloc]
+              initWithURL:url_of(path)
+                 readOnly:readOnly
+              cachingMode:VZDiskImageCachingModeCached
+      synchronizationMode:VZDiskImageSynchronizationModeFull
+                    error:&error];
   if (!image) {
     fail([NSString stringWithFormat:@"%@: %@", path, text_of(error)]);
   }
