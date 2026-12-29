@@ -2,8 +2,10 @@
 # Runs real VMs on KVM, or on $PUYVISOR_E2E_BACKEND, one for each image at the same time. Uses a
 # new data directory, with only the downloaded images taken from $PUYVISOR_E2E_IMAGES if that is
 # set, and deletes it. Also runs on macOS and in the Git Bash of Windows.
+# With $PUYVISOR_E2E_ROOT, the data directories are made there, and those that runs which were cut
+# short have left there are deleted first, with their VMs. `--clean` does only that.
 # With $PUYVISOR_E2E_ONE_BY_ONE there is only one VM at a time, for a computer that is short of memory.
-# Usage: tests/e2e.sh [IMAGE...]
+# Usage: tests/e2e.sh [IMAGE... | --clean]
 set -eu
 cd "$(dirname "$0")/.."
 mkdir -p dist
@@ -29,23 +31,35 @@ esac
 if [ "$default" = vz ]; then macos/build.sh dist/macos-e2e; else puy build puyvisor -o "$program" >/dev/null; fi
 P=$PWD/$program
 export PUYVISOR_HOME
-PUYVISOR_HOME=$(mktemp -d "$HOME/.puyvisor-e2e.XXXXXX")
-[ -z "$windows" ] || PUYVISOR_HOME=$(cygpath -m "$PUYVISOR_HOME")
+root=${PUYVISOR_E2E_ROOT:-}
+[ -z "$windows" ] || [ -z "$root" ] || root=$(cygpath -m "$root")
 show_logs() {
   find "$PUYVISOR_HOME/vms" -name '*.log' 2>/dev/null | while read -r log; do
     echo "--- $log"
     tail -n 40 "$log"
   done
 }
-cleanup() {
-  [ $? = 0 ] || show_logs
-  [ -z "${proxy_pid:-}" ] || kill "$proxy_pid" 2>/dev/null || true
+delete_home() {
   left=
   for n in $("$P" list | tail -n +2 | cut -d" " -f1); do "$P" delete --force "$n" || left="$left $n"; done
   # Only a distribution that this run made has its disk here
   if [ -z "$left" ] && [ -d "$PUYVISOR_HOME/wsl/disk" ]; then wsl --unregister puyvisor >/dev/null || left=' the distribution'; fi
-  if [ -z "$left" ]; then rm -rf "$PUYVISOR_HOME"; else echo "could not delete$left in $PUYVISOR_HOME" >&2; fi
+  if [ -z "$left" ]; then rm -rf "$PUYVISOR_HOME"; else echo "could not delete$left in $PUYVISOR_HOME" >&2; return 1; fi
 }
+cleanup() {
+  [ $? = 0 ] || show_logs
+  [ -z "${proxy_pid:-}" ] || kill "$proxy_pid" 2>/dev/null || true
+  delete_home || true
+}
+if [ -n "$root" ]; then
+  mkdir -p "$root"
+  for PUYVISOR_HOME in "$root"/.puyvisor-e2e.*; do
+    [ ! -d "$PUYVISOR_HOME" ] || { echo "deleting $PUYVISOR_HOME"; delete_home; }
+  done
+fi
+[ "${1:-}" != --clean ] || exit 0
+PUYVISOR_HOME=$(mktemp -d "${root:-$HOME}/.puyvisor-e2e.XXXXXX")
+[ -z "$windows" ] || PUYVISOR_HOME=$(cygpath -m "$PUYVISOR_HOME")
 trap cleanup EXIT
 [ -z "${PUYVISOR_E2E_BACKEND:-}" ] || "$P" backend "$PUYVISOR_E2E_BACKEND" >/dev/null
 backend=${PUYVISOR_E2E_BACKEND:-$default}
