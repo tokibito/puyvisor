@@ -14,7 +14,7 @@ jobs:
   macos:
     # The Macs of GitHub with Apple silicon are VMs, which cannot run VMs
     runs-on: [self-hosted, macOS]
-    timeout-minutes: 30
+    timeout-minutes: 8
     env:
       # Keep in step with `toolchain` in puy.toml
       PUY_VERSION: 0.4.0
@@ -33,27 +33,33 @@ jobs:
         run: |
           sw_vers
           uname -m
-          # To be removed: is cloud-init of Ubuntu always done?
+          # To be removed: why does Ubuntu fail at times?
+          load() { echo "$(date +%T) load $(sysctl -n vm.loadavg), $(memory_pressure -Q | tail -1), swap $(sysctl -n vm.swapusage)"; }
+          load
+          echo "left from earlier runs: $(pgrep -f 'puyvisor-e2e|macos-e2e' | wc -l), $(ls -d ~/.puyvisor-e2e.* 2>/dev/null | wc -l)"
           macos/build.sh dist/macos-e2e
-          export P=$PWD/dist/macos-e2e/puyvisor
+          P=$PWD/dist/macos-e2e/puyvisor
           export PUYVISOR_HOME=$(mktemp -d "$HOME/.puyvisor-e2e.XXXXXX")
           trap 'for n in $("$P" list | tail -n +2 | cut -d" " -f1); do "$P" delete --force $n; done; rm -rf "$PUYVISOR_HOME"' EXIT
-          sysctl -n hw.memsize hw.ncpu; uptime
           one() {
-            log=$("$P" create "$1" --image "$2" --memory 1024 --disk 8 2>&1) || log="$log (code $?)"
-            code=0; out=$("$P" ssh "$1" -- cloud-init status 2>&1) || code=$?
-            echo "$(date +%T) $1: code $code, $out"
-            if [ "$out" != 'status: done' ] || [ $code != 0 ]; then
-              echo "=== $1"; echo "$log"
-              "$P" ssh "$1" -- 'cloud-init status --long; echo "code $?"; python3 -c "print(1)"; echo "python $?"; cat /run/cloud-init/status.json; uptime; free -m; df -h /; sudo dmesg | tail -40; sudo tail -40 /var/log/cloud-init.log | cut -c1-300; sudo journalctl -b --no-pager -p warning | tail -40' 2>&1 || echo "ssh: $?"
-              sleep 10
-              "$P" ssh "$1" -- 'cloud-init status --long; echo "later $?"' 2>&1 || echo "ssh: $?"
+            local d=$PUYVISOR_HOME/vms/$1 code=0 out
+            "$P" create "$1" --image "$2" --memory 1024 --disk 8 --timeout 90 2>&1 | tail -3
+            out=$("$P" ssh "$1" -- cloud-init status 2>&1) || code=$?
+            echo "$(date +%T) $1: code $code, '$out'"
+            if [ "$out" != 'status: done' ]; then
+              load
+              echo "=== $1"; cat "$d"/holder.log "$d"/vz.log; tail -c 3000 "$d"/console.log
+              mac=$(cat "$d/vz.mac" | sed 's/^0//; s/:0/:/g'); echo "card $mac"
+              arp -an | grep -i -F "$mac" || echo 'not in arp'
+              grep -i -B3 -A3 -F "$mac" /var/db/dhcpd_leases || echo 'no lease'
+              ip=$(arp -an | grep -i -F "$mac" | sed 's/.*(\(.*\)).*/\1/' | head -1)
+              [ -z "$ip" ] || { ping -c 2 -t 4 "$ip" || true; nc -n -v -G 5 -w 5 "$ip" 22 </dev/null || true; }
+              "$P" ssh "$1" -- 'cloud-init status --long; echo "code $?"; cat /run/cloud-init/status.json; uptime; free -m; sudo dmesg | tail -40; sudo journalctl -b --no-pager -p warning | tail -40' 2>&1 || echo "ssh: $?"
             fi
             "$P" delete --force "$1" >/dev/null 2>&1
           }
-          one first-u ubuntu-24.04
-          one first-d debian-13
-          for r in 1 2 3 4; do
-            one u$r-a ubuntu-24.04 & one u$r-b ubuntu-24.04 & one d$r debian-13 &
-            wait
-          done
+          set +e
+          one u0 ubuntu-24.04
+          one u1 ubuntu-24.04 & one d1 debian-13 & wait
+          one u2 ubuntu-24.04 & one d2 debian-13 & wait
+          load
