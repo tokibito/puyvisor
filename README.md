@@ -277,6 +277,9 @@ $ puy fmt --check
 $ tests/e2e.sh        # KVM で本物の VM を動かす。実行のたびに新しい置き場所を使い、最後に消す
 ```
 
+e2e は Windows の Git Bash でも動きます。GitHub Actions の「E2E on Windows」を手動で実行すると、WSL2 と VirtualBox で
+確かめられます。
+
 e2e は、`PUYVISOR_E2E_IMAGES=~/.local/share/puyvisor/images` を付けると、取得済みのイメージを使います。
 VM が動いている間は `dist/puyvisor` を上書きできないので、別名で作って `mv` してください。
 
