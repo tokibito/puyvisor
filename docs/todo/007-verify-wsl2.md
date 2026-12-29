@@ -1,0 +1,13 @@
+# チームの PC と WSL2 で確かめる
+
+- 種類: 確認
+- 優先度: 中
+
+GitHub の Windows（AMD の CPU、WSL 3.0.5）では、KVM も含めて確認済み。
+
+- [ ] Windows 11 の実機で動く（Home も）
+- [ ] Intel の CPU で、WSL の中の KVM が動く（`kvm_intel` を読み込むところ。`Puyvisor.Wsl` の `KvmProblem`）
+- [ ] Docker Desktop と同時に使える。メモリが足りるか、`wsl --shutdown` の影響も見る
+- [ ] PC のスリープから戻った後も、VM につながる
+- [ ] 社内ネットワークで、Alpine の `apk add` が通る。プロキシが要るなら、渡し方を考える
+- [ ] VirtualBox 方式と速さを比べる

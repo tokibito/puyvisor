@@ -281,4 +281,5 @@ e2e は、`PUYVISOR_E2E_IMAGES=~/.local/share/puyvisor/images` を付けると�
 VM が動いている間は `dist/puyvisor` を上書きできないので、別名で作って `mv` してください。
 
 設計は [docs/design.md](docs/design.md)、決めたことの理由は [docs/decisions.md](docs/decisions.md) にあります。
+残っている課題は [docs/todo](docs/todo/README.md) にあります。
 Puy を使って見つけた不具合と足りない機能は [FRICTION.md](FRICTION.md)、評価は [REPORT.md](REPORT.md) にまとめました。
