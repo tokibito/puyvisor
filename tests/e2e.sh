@@ -128,12 +128,7 @@ jobs=()
 proxy=${PUYVISOR_E2E_PROXY_PORT:-18100}
 "$P" proxy --port "$proxy" 2>/dev/null & proxy_pid=$!
 port=${PUYVISOR_E2E_PORT:-18000}
+for image in "$@"; do check "$image" "$port" & jobs+=($!); port=$((port + 2)); done
 result=0
-for image in "$@"; do
-  check "$image" "$port" & jobs+=($!)
-  port=$((port + 2))
-  # On the hypervisor of Windows, as in GitHub Actions, VirtualBox fails to run two at once
-  if [ -n "$windows" ] && [ "$backend" = virtualbox ]; then wait "$!" || result=1; jobs=(); fi
-done
-for job in ${jobs[@]+"${jobs[@]}"}; do wait "$job" || result=1; done
+for job in "${jobs[@]}"; do wait "$job" || result=1; done
 exit $result
