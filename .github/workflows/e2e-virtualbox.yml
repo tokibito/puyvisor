@@ -16,7 +16,7 @@ concurrency: e2e-virtualbox
 
 defaults:
   run:
-    # The one of Git. PowerShell may refuse to run the scripts of steps
+    # PowerShell may refuse to run the scripts of steps
     shell: bash
 
 jobs:
@@ -30,6 +30,9 @@ jobs:
       PUY_ADD_TO_PATH: 0
       PUYVISOR_E2E_BACKEND: virtualbox
     steps:
+      - name: Find the bash of Git
+        shell: cmd
+        run: echo C:\Program Files\Git\bin>>"%GITHUB_PATH%"
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -37,7 +40,8 @@ jobs:
         run: |
           export PUY_HOME="$RUNNER_TEMP\\puy"
           echo "PUY_HOME=$PUY_HOME" >> "$GITHUB_ENV"
-          echo "PUYVISOR_E2E_ROOT=$USERPROFILE\\.puyvisor-e2e-ci" >> "$GITHUB_ENV"
+          # Kept from one job to the next, unlike RUNNER_TEMP, and without the user's name in the log
+          echo "PUYVISOR_E2E_ROOT=$RUNNER_WORKSPACE\\e2e" >> "$GITHUB_ENV"
           powershell -NoProfile -ExecutionPolicy Bypass -Command \
             'irm "https://github.com/puy-lang/puy/releases/download/v$env:PUY_VERSION/install.ps1" | iex'
           echo "$PUY_HOME\\bin" >> "$GITHUB_PATH"
