@@ -132,3 +132,12 @@
   強制終了されても VM が残らない
 - ほかの案: Puy の拡張（`macos/ext` の下調べ）。1 つのファイルにまとまるが、拡張の ABI は試験版で、`puy build` のたびに本体への
   署名が要り、本体を資格付きで動かすことになる
+
+## 19. VirtualBox の e2e は、所有者の PC で手動で動かす
+
+- 選んだ案: self-hosted runner にした所有者の PC で、`workflow_dispatch` だけで動かす
+- 理由: GitHub の Windows では、VirtualBox は Windows のハイパーバイザーの上で動き、VM が起動の途中で止まったり、VM を
+  作れなかったりする（Ubuntu 24.04 で 40 回起動して、時間内に使えたのは 6 回）。CPU の数や `--paravirtprovider` を変えても
+  直らなかった。実機では、2 台同時でもすべて通った
+- 公開リポジトリなので、フォークからの PR にこの PC を使わせないよう、Actions の設定で外部の人の実行に承認を求める
+- ほかの案: Linux の runner で VirtualBox を動かす（Windows だけの部分を確かめられない）

@@ -5,9 +5,6 @@ name: E2E with VirtualBox
 
 on:
   workflow_dispatch:
-  # To be removed: tries the workflow once before it is on the default branch
-  push:
-    branches: [claude/pensive-hawking-jcxqdv]
 
 permissions:
   contents: read
