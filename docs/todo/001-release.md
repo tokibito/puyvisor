@@ -9,14 +9,13 @@
 ## やること
 
 - README の「Installation」と、Windows と macOS の節を、ダウンロードする手順に書き換える。冒頭の「リリースはまだない」も消す
+- macOS は ad-hoc 署名なので、`curl` で落とす手順にする（ブラウザで落とすと Gatekeeper に止められるはず。未確認）
 - `v0.1.0` のタグを付ける
 - リリースからダウンロードしたもので、VM を作れることを確かめる
 
 ## 決めること
 
 - Windows の署名。ないと SmartScreen の警告が出る。まずは警告の越え方を README に書くだけでよいか
-- macOS の署名と公証。今はビルドした Mac での仮の署名（ad hoc）だけ。ブラウザでダウンロードすると Gatekeeper に止められるはず。
-  `curl` で落とす手順を書くだけでよいか、Developer ID を用意するか。`macos/build.sh` は `SIGN_AS` を受け取る
 
 ## 終わりの条件
 

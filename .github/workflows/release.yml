@@ -70,7 +70,7 @@ jobs:
             macos-*)
               # Its last step fails, as this Mac is a VM itself. So look at the results instead
               macos/build.sh "$out" || true
-              codesign --verify --strict "$out/puyvisor-vz"
+              codesign --verify --strict "$out/puyvisor" "$out/puyvisor-vz"
               codesign --display --entitlements - "$out/puyvisor-vz" | grep -F com.apple.security.virtualization
               test "$(lipo -archs "$out/puyvisor")" = "$(lipo -archs "$out/puyvisor-vz")"
               "$out/puyvisor" version
