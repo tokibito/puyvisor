@@ -68,20 +68,21 @@ jobs:
           $p = (Get-ChildItem -Recurse dist -Filter puyvisor.exe)[0].FullName
           & $p backend virtualbox
           & $p doctor
-          Measure-Command { & $p create web --image debian-13 --memory 2048 --disk 8 --timeout 500 2>&1 | Out-Host } | Select-Object TotalSeconds
-          & $p status web
-          & $p ssh web -- "hostname; uname -a"
-          & $p ssh web -- "exit 7"; "exit code $LASTEXITCODE"
-          & $p ssh web -- "sudo systemd-run -q python3 -m http.server 8080"
-          $job = Start-Process -PassThru -FilePath $p -ArgumentList proxy
-          Start-Sleep 5
-          curl.exe -sS -m 20 http://web.localhost:8000/ | Select-Object -First 5
-          & $p ssh-config
-          Measure-Command { & $p stop web 2>&1 | Out-Host } | Select-Object TotalSeconds
-          & $p start web
+          & $p create web --image debian-13 --memory 2048 --disk 8 --timeout 300 --publish 8090:8000 2>&1 | Out-Host
+          & $p ssh web -- "echo kept > file; sync; ip -br a"
+          & $p stop web
+          Measure-Command { & $p start web --timeout 200 2>&1 | Out-Host } | Select-Object TotalSeconds
+          & $p ssh web -- "cat file"
+          & $p ssh web -- "sudo systemd-run -q python3 -m http.server 8000"
+          Start-Sleep 4
+          curl.exe -sS -m 20 http://127.0.0.1:8090/ | Select-Object -First 1
+          $h = [int]((& $p status web | Select-String '^holder').Line -replace '\D')
+          Stop-Process -Force -Id $h; Start-Sleep 3
+          "after the holder was killed:"; & $p list; Get-Process VBoxHeadless -ErrorAction SilentlyContinue
+          & $p start web --timeout 200
           & $p kill web
           & $p delete web
-          & $p list
+          & "$env:ProgramFiles\Oracle\VirtualBox\VBoxManage.exe" list vms
           exit 0
       - if: always()
         run: |

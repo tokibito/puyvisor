@@ -88,7 +88,9 @@ begin
       LastError := PlainText(Output.StderrText).Trim;
     except
       on E: ETimeoutError do
-        LastError := 'cloud-init still runs';
+        // What an earlier try said tells more than that the time is over
+        if LastError = '' then
+          LastError := 'cloud-init still runs';
     end;
     Sleep(500);
   end;

@@ -118,11 +118,17 @@ end;
 function MachineState(const Id: string): string;
 const
   Key = 'VMState="';
+  Unclear = 'unclear';
 begin
-  Result := '';
+  Result := Unclear;
   var Output := RunManage(['showvminfo', Id, '--machinereadable']);
   if not Output.Status.Success then
+  begin
+    // It also fails for a moment while other programs ask about the VM
+    if Output.StderrText.Contains('VBOX_E_OBJECT_NOT_FOUND') then
+      Result := '';
     Exit;
+  end;
   for var Line in Output.StdoutText.Split([#10]) do
     if Line.StartsWith(Key) then
       Exit(Line.Substring(Length(Key)).Trim.Replace('"', ''));
@@ -241,6 +247,10 @@ begin
     'nat',
     '--nic-type1',
     'virtio',
+    // The guest sets up its network for the address of the first start, and VirtualBox would
+    // take a new one each time. Every VM has a network of its own, so they can share it
+    '--mac-address1',
+    '080027707579',
     // The services that listen on 127.0.0.1 of the host are none of the guest's business
     '--nat-localhostreachable1',
     'off',
@@ -309,19 +319,19 @@ begin
   if not TFile.Exists(Path) then
     Exit;
   var Id := TFile.ReadAllText(Path).Trim;
-  var State := MachineState(Id);
-  if State <> '' then
+  var Deadline := TInstant.Now.AddMillis(CommandTimeoutMs);
+  while True do
   begin
+    var State := MachineState(Id);
+    if State = '' then
+      Break;
     // A holder that was killed may have left it. The disk is in use until it is off
-    if (State <> 'poweroff') and (State <> 'aborted') then
+    if State = 'running' then
       RunManage(['controlvm', Id, 'poweroff']);
-    var Deadline := TInstant.Now.AddMillis(CommandTimeoutMs);
-    while True do
+    var Output := RunManage(['unregistervm', Id]);
+    // The session of the last run may take a moment to close
+    if not Output.Status.Success then
     begin
-      var Output := RunManage(['unregistervm', Id]);
-      if Output.Status.Success then
-        Break;
-      // The session of the last run may take a moment to close
       if TInstant.Now > Deadline then
         raise EPuyvisor.Create('VirtualBox does not let go of the VM: ' + ErrorText(Output));
       Sleep(500);

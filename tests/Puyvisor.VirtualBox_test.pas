@@ -26,6 +26,8 @@ begin
   Assert(string.Join(' ', Commands[0]).StartsWith('createvm --name puyvisor-web --uuid ID '));
   var Settings := string.Join(' ', Commands[1]);
   Assert(Settings.StartsWith('modifyvm ID --memory 1024 --cpus 3 '));
+  // Another one would cut the guest off after its first start
+  Assert(Settings.Contains(' --mac-address1 080027707579 '));
   Assert(Settings.Contains(' --nat-localhostreachable1 off '));
   Assert(Settings.Contains(' --uart-mode1 file /d/console.log '));
   Assert(Settings.Contains(' --nat-pf1 ssh,tcp,127.0.0.1,2222,,22 '));
