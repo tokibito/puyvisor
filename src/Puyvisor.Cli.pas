@@ -9,6 +9,7 @@ implementation
 
 uses
   Puy.CommandLine,
+  Puy.Net.Sockets,
   Puy.OS,
   Puy.Process,
   Puy.Serialization,
@@ -18,6 +19,7 @@ uses
   Puyvisor.Host,
   Puyvisor.Images,
   Puyvisor.Ports,
+  Puyvisor.Proxy,
   Puyvisor.Vms,
   System.IOUtils,
   System.RegularExpressions,
@@ -137,6 +139,16 @@ type
     Ports: TArray<string>;
   end;
 
+  TProxyOptions = record
+    [Range(1, 65535)]
+    [Help('port of the host to listen on')]
+    Port: Integer;
+    [Range(1, 65535)]
+    [ValueName('PORT')]
+    [Help('port of the guests for names without one')]
+    GuestPort: Integer;
+  end;
+
   TLogsOptions = record
     [Positional]
     [Required]
@@ -175,6 +187,9 @@ const
       logs NAME             Show the serial console of the guest
       autostart NAME        Print a unit of systemd that starts a VM with the host
       run NAME              Hold a VM in the foreground (for a service manager)
+
+    Browser:
+      proxy                 Serve http://NAME.localhost:8000/ until Ctrl+C
 
     Images:
       image list            Show the images that can be used
@@ -500,6 +515,28 @@ begin
   Result := HoldVm(VmArgument('run', Args), HostPlatform);
 end;
 
+function Proxy(const Args: TArray<string>): Integer;
+begin
+  var Initial := Default(TProxyOptions);
+  Initial.Port := 8000;
+  Initial.GuestPort := 8080;
+  var Options := Parse<TProxyOptions>('proxy', Args, Initial);
+  var Listener := TTcpListener.Listen(
+    TIPEndPoint.Create(TIPAddress.Loopback, Word(Options.Port))
+  );
+  Note(
+    Format(
+      'http://localhost:%d/                 the VMs'#10 +
+          'http://NAME.localhost:%d/            port %d of a VM'#10 +
+          'http://PORT.NAME.localhost:%d/       another port'#10 +
+          'Ctrl+C ends the proxy',
+      [Options.Port, Options.Port, Options.GuestPort, Options.Port]
+    )
+  );
+  ServeProxy(Listener, Options.GuestPort);
+  Result := 0;
+end;
+
 function Autostart(const Args: TArray<string>): Integer;
 begin
   var Options := Parse<TAutostartOptions>('autostart', Args, Default(TAutostartOptions));
@@ -557,6 +594,7 @@ begin
     'unpublish': Result := Unpublish(Rest);
     'logs': Result := Logs(Rest);
     'run': Result := Run(Rest);
+    'proxy': Result := Proxy(Rest);
     'autostart': Result := Autostart(Rest);
     'doctor': Result := Doctor(Rest);
     'image list': Result := ImageList(Rest);

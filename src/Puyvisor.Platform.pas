@@ -25,7 +25,7 @@ type
     Ports: TArray<TPublishedPort>;
   end;
 
-  TSshEndpoint = record
+  TEndpoint = record
     Host: string;
     Port: Integer;
   end;
@@ -38,7 +38,10 @@ type
     procedure Kill;
     // Waits for the end: empty when the guest or `Kill` ended the VM, else what went wrong
     function Exited: IFuture<string>;
-    function SshEndpoint: TSshEndpoint;
+    function SshEndpoint: TEndpoint;
+    // Where the host reaches a TCP port of the guest, from now on. The same port gets the same
+    // answer, unless many others came in between
+    function Forward(GuestPort: Integer): TEndpoint;
   end;
 
   THostCheck = record

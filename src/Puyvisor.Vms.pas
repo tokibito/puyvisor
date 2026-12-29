@@ -30,7 +30,7 @@ type
   TVmStatus = record
     State: TVmState;
     Pid: Integer;
-    Ssh: TSshEndpoint;
+    Ssh: TEndpoint;
     // What the VM was started with
     Ports: TArray<TPublishedPort>;
     StartedAt: string;
@@ -72,6 +72,8 @@ procedure CreateVm(
 procedure StartHolder(const Name: string);
 // Sends `stop` or `kill`. It is no error when the VM ends meanwhile
 procedure TellHolder(const Name, Command: string);
+// Where the host reaches a TCP port of the guest of a running VM
+function ForwardPort(const Name: string; GuestPort: Integer): TEndpoint;
 // Cuts the power, even if the holder does not answer any more
 procedure KillVm(const Name: string);
 // For the holder, which has the lock: lets KillVm find it
@@ -459,6 +461,21 @@ begin
         Format('the VM `%s` does not answer; `puyvisor kill %s` ends it', [Name, Name])
       );
   end;
+end;
+
+function ForwardPort(const Name: string; GuestPort: Integer): TEndpoint;
+begin
+  var Reply := AskHolder(VmFile(Name, 'control.sock'), 'forward', GuestPort);
+  // A VM goes on with the puyvisor that started it
+  if Reply.Error.StartsWith('unknown command') then
+    raise EPuyvisor.Create(
+      Format('an older puyvisor started %s; stop it and start it again', [Name])
+    );
+  if not Reply.Ok then
+    raise EPuyvisor.Create(Reply.Error);
+  Result := Default(TEndpoint);
+  Result.Host := Reply.ForwardHost;
+  Result.Port := Reply.ForwardPort;
 end;
 
 procedure KillVm(const Name: string);

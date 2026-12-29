@@ -119,6 +119,16 @@ begin
     end;
     'stop': BeginStop;
     'kill': Kill;
+    'forward':
+    begin
+      if (FMachine = nil) or FStopping or FKilling then
+        raise EPuyvisor.Create('the VM is starting or stopping');
+      if (Request.Port < 1) or (Request.Port > 65535) then
+        raise EPuyvisor.Create('there is no such port');
+      var Endpoint := FMachine.Forward(Request.Port);
+      Result.ForwardHost := Endpoint.Host;
+      Result.ForwardPort := Endpoint.Port;
+    end;
   else
     Result.Error := 'unknown command `' + Request.Command + '`';
     Exit;

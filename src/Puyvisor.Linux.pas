@@ -37,6 +37,8 @@ uses
 const
   KvmDevice = '/dev/kvm';
   StartTimeoutMs = 30000;
+  // A web page can make a browser ask for any number of ports
+  MaxForwards = 64;
 
 type
   TQemuMachine = class(TRefObject, IMachine)
@@ -45,18 +47,24 @@ type
     FQmpPath: string;
     FLogPath: string;
     FSshPort: Integer;
+    FPorts: TArray<TPublishedPort>;
+    // The oldest first
+    FForwards: TArray<TPublishedPort>;
+    FForwarding: TMutex;
     FKilled: Boolean;
     FExited: IFuture<string>;
   public
     constructor Create(
       const AProcess: TChildProcess;
       const AQmpPath, ALogPath: string;
-      ASshPort: Integer
+      ASshPort: Integer;
+      const APorts: TArray<TPublishedPort>
     );
     procedure RequestStop;
     procedure Kill;
     function Exited: IFuture<string>;
-    function SshEndpoint: TSshEndpoint;
+    function SshEndpoint: TEndpoint;
+    function Forward(GuestPort: Integer): TEndpoint;
   end;
 
 function QemuProgram(const Arch: string): string;
@@ -259,7 +267,7 @@ begin
     begin
       // QEMU answers once all the devices are there
       if TFile.Exists(QmpPath) and QmpAnswers(QmpPath) then
-        Exit(TQemuMachine.Create(Process, QmpPath, LogPath, Port));
+        Exit(TQemuMachine.Create(Process, QmpPath, LogPath, Port, Spec.Ports));
       if TInstant.Now > Deadline then
       begin
         Process.Kill;
@@ -342,13 +350,16 @@ end;
 constructor TQemuMachine.Create(
   const AProcess: TChildProcess;
   const AQmpPath, ALogPath: string;
-  ASshPort: Integer
+  ASshPort: Integer;
+  const APorts: TArray<TPublishedPort>
 );
 begin
   FProcess := AProcess;
   FQmpPath := AQmpPath;
   FLogPath := ALogPath;
   FSshPort := ASshPort;
+  FPorts := APorts;
+  FForwarding := TMutex.Create;
 end;
 
 procedure TQemuMachine.RequestStop;
@@ -382,11 +393,57 @@ begin
   Result := FExited;
 end;
 
-function TQemuMachine.SshEndpoint: TSshEndpoint;
+function TQemuMachine.SshEndpoint: TEndpoint;
 begin
-  Result := Default(TSshEndpoint);
+  Result := Default(TEndpoint);
   Result.Host := '127.0.0.1';
   Result.Port := FSshPort;
+end;
+
+function TQemuMachine.Forward(GuestPort: Integer): TEndpoint;
+begin
+  Result := Default(TEndpoint);
+  Result.Host := '127.0.0.1';
+  FForwarding.Acquire;
+  try
+    for var Known in FForwards do
+      if Known.GuestPort = GuestPort then
+      begin
+        Result.Port := Known.HostPort;
+        Exit;
+      end;
+    if Length(FForwards) >= MaxForwards then
+    begin
+      // Its connections go on
+      QmpMonitor(
+        FQmpPath,
+        Format('hostfwd_remove net tcp:127.0.0.1:%d', [FForwards[0].HostPort])
+      );
+      FForwards := FForwards[1..];
+    end;
+    var Added := Default(TPublishedPort);
+    Added.HostAddress := Result.Host;
+    Added.GuestPort := GuestPort;
+    var Problem := '';
+    // Another program can take the port in between
+    for var Attempt := 1 to 5 do
+    begin
+      Added.HostPort := AnyFreePort(FPorts);
+      Problem := QmpMonitor(
+        FQmpPath,
+        Format('hostfwd_add net tcp:127.0.0.1:%d-:%d', [Added.HostPort, GuestPort])
+      );
+      if Problem = '' then
+      begin
+        FForwards := FForwards + [Added];
+        Result.Port := Added.HostPort;
+        Exit;
+      end;
+    end;
+    raise EPuyvisor.Create('QEMU cannot forward a port: ' + PlainText(Problem));
+  finally
+    FForwarding.Release;
+  end;
 end;
 
 end.
