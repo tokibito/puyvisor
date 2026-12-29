@@ -2,6 +2,9 @@
 
 Puy 0.4.0 で 2026-12-28 に確かめた。macOS は 27.2（Apple Silicon の実機）、Windows は 11 Pro x64、Linux は x64。
 
+> puyvisor の macOS 版は `vz/` の補助プログラムを使う（`docs/decisions.md` の 18）。`ext/`、`bin/`、`guest/` は下調べの記録で、
+> 今は使っていない。
+
 ## 中身
 
 - `ext/`: Virtualization.framework を使う拡張。`vz.m`（Objective-C）、`glue.c`（Puy との接続）、`units/Puyvisor.Vz.pas`（宣言）、`fake.c`（Mac 以外で接続部を試す偽の VM）、`include/`（Puy の C のヘッダとそのライセンス）

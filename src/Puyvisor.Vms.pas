@@ -121,8 +121,8 @@ type
   TVmChange = reference to procedure(var Vm: TVmConfig);
 
 const
-  // sun_path has 108 bytes with the zero at its end
-  MaxSocketPath = 107;
+  // sun_path has 108 bytes with the zero at its end, and 104 on macOS
+  MaxSocketPath = 103;
   LockWaitMs = 3000;
   HolderStartMs = 120000;
 
@@ -333,6 +333,7 @@ procedure FillDirectory(
 begin
   var Setup := Default(TGuestSetup);
   Setup.HostName := Vm.Name;
+  Setup.IsFoundByMac := OnMacOS;
   Setup.InstanceId := 'puyvisor-' + Vm.Name + '-' + TCryptoRandom.Token(8);
 
   var KeyPath := TPath.Combine(Directory, 'id_ed25519');

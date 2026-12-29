@@ -35,6 +35,7 @@ uses
   Puy.Tasks,
   Puyvisor.Common,
   Puyvisor.Platform,
+  Puyvisor.Relay,
   Puyvisor.Vms,
   System.IOUtils,
   System.RegularExpressions,
@@ -43,7 +44,6 @@ uses
 const
   MaxHead = 65536;
   HeadTimeoutMs = 30000;
-  ConnectTimeoutMs = 10000;
 
 function TryParseRoute(const Host: string; DefaultPort: Integer; out Route: TProxyRoute): Boolean;
 begin
@@ -141,58 +141,6 @@ begin
   Result := False;
 end;
 
-// Passes on everything in both directions, so that WebSockets work, too. Returns whether the
-// server sent anything
-function Tunnel(const Client, Server: TTcpClient): Boolean;
-begin
-  var Answered := False;
-  TTask.Group(
-    procedure(Group: TTaskGroup)
-    begin
-      Group.Future(
-        procedure
-        begin
-          try
-            var Buffer: TBytes;
-            SetLength(Buffer, 65536);
-            while True do
-            begin
-              var Count := Client.Read(Buffer, 0, Length(Buffer));
-              if Count = 0 then
-                Break;
-              Server.WriteBuffer(Buffer, Count);
-            end;
-            Server.ShutdownWrite;
-          except
-            // Ends the other direction, too
-            on E: EInOutError do
-              Server.Close;
-          end;
-        end
-      );
-      try
-        var Buffer: TBytes;
-        SetLength(Buffer, 65536);
-        while True do
-        begin
-          var Count := Server.Read(Buffer, 0, Length(Buffer));
-          if Count = 0 then
-            Break;
-          Answered := True;
-          Client.WriteBuffer(Buffer, Count);
-        end;
-      except
-        on E: EInOutError do
-        begin
-        end;
-      end;
-      // Without a server there is nobody to read what the client still sends
-      Group.Cancel;
-    end
-  );
-  Result := Answered;
-end;
-
 procedure ServeVm(
   const Client: TTcpClient;
   const Route: TProxyRoute;
@@ -232,14 +180,11 @@ begin
   end;
   var Answered := False;
   try
-    var Server := TTcpClient.Connect(
-      TIPEndPoint.Create(TIPAddress.Parse(Endpoint.Host), Endpoint.Port),
-      ConnectTimeoutMs
-    );
+    var Server := TServerConnection.Create(Endpoint);
     try
       Client.NoDelay := True;
-      Server.NoDelay := True;
-      Server.WriteBuffer(Received, Length(Received));
+      Server.Target.WriteBuffer(Received, Length(Received));
+      // As bytes, so that WebSockets work, too
       Answered := Tunnel(Client, Server);
     finally
       Server.Close;

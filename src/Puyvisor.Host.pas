@@ -19,6 +19,7 @@ uses
   Puy.Json,
   Puyvisor.Common,
   Puyvisor.Linux,
+  Puyvisor.Mac,
   Puyvisor.VirtualBox,
   Puyvisor.Wsl,
   System.IOUtils,
@@ -41,8 +42,9 @@ begin
   case TOSVersion.Platform of
     TOSVersion.TPlatform.pfLinux: Result := ['qemu', 'virtualbox'];
     TOSVersion.TPlatform.pfWindows: Result := ['wsl2', 'virtualbox'];
+    TOSVersion.TPlatform.pfMacOS: Result := ['vz'];
   else
-    raise EPuyvisor.Create('puyvisor runs only on Linux and Windows for now');
+    raise EPuyvisor.Create('puyvisor runs only on Linux, Windows and macOS');
   end;
 end;
 
@@ -81,6 +83,7 @@ begin
   CheckBackend(Name);
   case Name of
     'qemu': Result := TLinuxPlatform.Create;
+    'vz': Result := TMacPlatform.Create;
     'wsl2': Result := TWslPlatform.Create;
     'virtualbox': Result := TVirtualBoxPlatform.Create;
   else
