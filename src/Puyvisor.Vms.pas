@@ -383,12 +383,13 @@ begin
 end;
 
 // Returns whether there was anything
-function Sweep(const Name: string): Boolean;
+function Sweep(const Name: string; const Platform: IPlatform): Boolean;
 begin
   Result := False;
   for var Path in [DraftDirectory(Name), TrashDirectory(Name)] do
     if TDirectory.Exists(Path, False) then
     begin
+      Platform.Forget(Path);
       TDirectory.Delete(Path, True);
       Result := True;
     end;
@@ -420,7 +421,7 @@ begin
     // Again, now that nobody else can make it
     CheckNewVm(Vm.Name);
     EnsurePrivateDirectory(VmsDirectory);
-    Sweep(Vm.Name);
+    Sweep(Vm.Name, Platform);
     // The VM gets its name when it is complete
     var Draft := DraftDirectory(Vm.Name);
     CreatePrivateDirectory(Draft);
@@ -428,7 +429,7 @@ begin
       FillDirectory(Draft, Vm, Source, Platform, ExtraKeys);
       TDirectory.Move(Draft, VmDirectory(Vm.Name));
     except
-      Sweep(Vm.Name);
+      Sweep(Vm.Name, Platform);
       raise;
     end;
   finally
@@ -604,13 +605,13 @@ begin
   CheckVmName(Name);
   var Lock := LockVm(Name);
   try
-    var Found := Sweep(Name);
+    var Found := Sweep(Name, Platform);
     if TDirectory.Exists(VmDirectory(Name), False) then
     begin
       Platform.Forget(VmDirectory(Name));
       // From here on there is no such VM, even if deleting it is cut short
       TDirectory.Move(VmDirectory(Name), TrashDirectory(Name));
-      Sweep(Name);
+      Sweep(Name, Platform);
       Found := True;
     end;
     if not Found then

@@ -20,6 +20,7 @@ uses
   Puyvisor.Common,
   Puyvisor.Linux,
   Puyvisor.VirtualBox,
+  Puyvisor.Wsl,
   System.IOUtils,
   System.SysUtils;
 
@@ -80,11 +81,10 @@ begin
   CheckBackend(Name);
   case Name of
     'qemu': Result := TLinuxPlatform.Create;
+    'wsl2': Result := TWslPlatform.Create;
     'virtualbox': Result := TVirtualBoxPlatform.Create;
   else
-    raise EPuyvisor.Create(
-      'the backend wsl2 is not there yet; `puyvisor backend virtualbox` chooses VirtualBox'
-    );
+    raise EPuyvisor.Create('there is no backend `' + Name + '`');
   end;
 end;
 
