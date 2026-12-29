@@ -1,0 +1,48 @@
+# Real VMs with VirtualBox on Windows. By hand: Actions > E2E with VirtualBox > Run workflow.
+# It runs on the owner's own PC, as VMs often hang on GitHub's runners. So it must never start by
+# itself, least of all for a pull request, and must leave nothing behind
+name: E2E with VirtualBox
+
+on:
+  workflow_dispatch:
+  # To be removed: tries the workflow once before it is on the default branch
+  push:
+    branches: [claude/pensive-hawking-jcxqdv]
+
+permissions:
+  contents: read
+
+concurrency: e2e-virtualbox
+
+defaults:
+  run:
+    # The one of Git. PowerShell may refuse to run the scripts of steps
+    shell: bash
+
+jobs:
+  virtualbox:
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 40
+    env:
+      # Keep in step with `toolchain` in puy.toml
+      PUY_VERSION: 0.4.0
+      # Without it the installer for Windows asks
+      PUY_ADD_TO_PATH: 0
+      PUYVISOR_E2E_BACKEND: virtualbox
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Puy for this job only
+        run: |
+          export PUY_HOME="$RUNNER_TEMP\\puy"
+          echo "PUY_HOME=$PUY_HOME" >> "$GITHUB_ENV"
+          echo "PUYVISOR_E2E_ROOT=$USERPROFILE\\.puyvisor-e2e-ci" >> "$GITHUB_ENV"
+          powershell -NoProfile -ExecutionPolicy Bypass -Command \
+            'irm "https://github.com/puy-lang/puy/releases/download/v$env:PUY_VERSION/install.ps1" | iex'
+          echo "$PUY_HOME\\bin" >> "$GITHUB_PATH"
+      - name: Run the VMs
+        run: tests/e2e.sh
+      - name: Delete what is left after a cancellation
+        if: always()
+        run: tests/e2e.sh --clean
