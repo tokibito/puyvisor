@@ -38,8 +38,9 @@ PUYVISOR_E2E_BACKEND=virtualbox tests/e2e.sh    # 別の仕組みで
 - **push の前に `puy build` も実行する。** `puy test` は、テストが使わないユニットをコンパイルしない
 - コンパイルが通っても、VM を動かす部分は本物で確かめるまで「動く」と言わない。これまでの不具合の多くは、本物で初めて見つかった
 - PR では GitHub Actions が、Linux と Windows と macOS の単体テスト、Linux の e2e（KVM）を行う。Windows と macOS の VM は
-  動かさないので、`Wsl`、`VirtualBox`、`Mac` を変えたら、一時的なジョブか実機で確かめる（`docs/todo/011-ci-real-vms.md`）
-- 非公開リポジトリなので、Actions の利用枠に気を付ける。macOS は 1 分が 10 分に数えられる
+  動かさない。`Wsl` を変えたら、手動のワークフロー `E2E with WSL2`（`e2e-wsl2.yml`）をそのブランチで動かす。`VirtualBox` と
+  `Mac` を変えたら、一時的なジョブか実機で確かめる（`docs/todo/011-ci-real-vms.md`、`docs/todo/016-ci-virtualbox.md`）
+- 公開リポジトリなので、GitHub の標準の runner は無料で使える。名前に `-large` の付くものは有料
 
 ## Puy の注意
 

@@ -1,23 +1,46 @@
 #!/bin/bash
 # Runs real VMs on KVM, or on $PUYVISOR_E2E_BACKEND, one for each image at the same time. Uses a
 # new data directory, with only the downloaded images taken from $PUYVISOR_E2E_IMAGES if that is
-# set, and deletes it.
+# set, and deletes it. Also runs in the Git Bash of Windows.
 # Usage: tests/e2e.sh [IMAGE...]
 set -eu
 cd "$(dirname "$0")/.."
 mkdir -p dist
-puy build puyvisor -o dist/puyvisor-e2e >/dev/null
-P=$PWD/dist/puyvisor-e2e
+windows=
+exe=
+case $(uname -s) in
+  MINGW* | MSYS*)
+    windows=1
+    exe=.exe
+    # Commands for a guest are not paths to translate
+    export MSYS_NO_PATHCONV=1 WSL_UTF8=1
+    # The ssh of Windows, as outside of Git Bash
+    PATH=$(cygpath -u "$SYSTEMROOT")/System32/OpenSSH:$PATH
+    ;;
+esac
+puy build puyvisor -o "dist/puyvisor-e2e$exe" >/dev/null
+P=$PWD/dist/puyvisor-e2e$exe
 export PUYVISOR_HOME
 PUYVISOR_HOME=$(mktemp -d "$HOME/.puyvisor-e2e.XXXXXX")
+[ -z "$windows" ] || PUYVISOR_HOME=$(cygpath -m "$PUYVISOR_HOME")
+show_logs() {
+  find "$PUYVISOR_HOME/vms" -name '*.log' 2>/dev/null | while read -r log; do
+    echo "--- $log"
+    tail -n 40 "$log"
+  done
+}
 cleanup() {
+  [ $? = 0 ] || show_logs
   [ -z "${proxy_pid:-}" ] || kill "$proxy_pid" 2>/dev/null || true
   left=
   for n in $("$P" list | tail -n +2 | cut -d" " -f1); do "$P" delete --force "$n" || left="$left $n"; done
+  # Only a distribution that this run made has its disk here
+  if [ -z "$left" ] && [ -d "$PUYVISOR_HOME/wsl/disk" ]; then wsl --unregister puyvisor >/dev/null || left=' the distribution'; fi
   if [ -z "$left" ]; then rm -rf "$PUYVISOR_HOME"; else echo "could not delete$left in $PUYVISOR_HOME" >&2; fi
 }
 trap cleanup EXIT
 [ -z "${PUYVISOR_E2E_BACKEND:-}" ] || "$P" backend "$PUYVISOR_E2E_BACKEND" >/dev/null
+backend=${PUYVISOR_E2E_BACKEND:-$([ -n "$windows" ] && echo wsl2 || echo qemu)}
 if [ -n "${PUYVISOR_E2E_IMAGES:-}" ]; then
   mkdir -m 700 "$PUYVISOR_HOME/images"
   cp "$PUYVISOR_E2E_IMAGES"/*.img "$PUYVISOR_E2E_IMAGES"/*.json "$PUYVISOR_HOME/images/"
@@ -28,7 +51,36 @@ expect() { # DESCRIPTION EXPECTED ACTUAL
 }
 # The server may need a moment to start
 fetch() { curl -s --noproxy '*' --retry 20 --retry-delay 1 --retry-all-errors --max-time 10 "http://${2:-127.0.0.1}:$1/"; }
-state() { "$P" status "$vm" | sed -n 's/^state: *//p'; }
+state() { "$P" status "$vm" | tr -d '\r' | sed -n 's/^state: *//p'; }
+# How many machines of the hypervisor run for the VM. Fails when it cannot tell
+machines() {
+  case $backend in
+    virtualbox)
+      manage=VBoxManage
+      [ -z "$windows" ] || manage=$(cygpath -u "$PROGRAMFILES")/Oracle/VirtualBox/VBoxManage.exe
+      found=$("$manage" list runningvms) || return
+      echo "$found" | grep -c "^\"puyvisor-$vm\"" || true
+      ;;
+    wsl2)
+      found=$(wsl -d puyvisor --cd / --exec ps -o args) || return
+      echo "$found" | grep -c "^qemu-system-x86_64 -name $vm " || true
+      ;;
+    *) pgrep -fc "^qemu-system-x86_64 -name $vm " || true ;;
+  esac
+}
+# Some need a moment to notice that the holder is gone
+machines_left() {
+  for _ in $(seq 15); do
+    count=$(machines) || return
+    [ "$count" != 0 ] || break
+    sleep 1
+  done
+  echo "$count"
+}
+kill_holder() {
+  holder=$("$P" status "$vm" | tr -d '\r' | sed -n 's/^holder: *process //p')
+  if [ -n "$windows" ]; then taskkill /F /PID "$holder" >/dev/null; else kill -9 "$holder"; fi
+}
 
 check() (
   set -eu
@@ -58,11 +110,11 @@ check() (
   "$P" ssh "$vm" -- "$serve"
   expect 'publishes the new port' served "$(fetch "$((port + 1))")"
   expect 'publishes the old port no more' refused "$(curl -s --noproxy '*' "http://127.0.0.1:$port/" || echo refused)"
-  holder=$("$P" status "$vm" | sed -n 's/^holder: *process //p')
-  kill -9 "$holder"
+  expect 'is one machine' 1 "$(machines)"
+  kill_holder
   sleep 1
   expect 'ends with its holder' stopped "$(state)"
-  expect 'leaves no QEMU' 0 "$(pgrep -fc "^qemu-system-x86_64 -name $vm " || true)"
+  expect 'leaves no machine' 0 "$(machines_left)"
   "$P" start --no-wait "$vm" >/dev/null
   "$P" kill "$vm" >/dev/null
   expect 'is killed' stopped "$(state)"

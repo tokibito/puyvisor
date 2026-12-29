@@ -1,0 +1,28 @@
+# Real VMs with WSL2 on Windows. By hand: Actions > E2E with WSL2 > Run workflow
+name: E2E with WSL2
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wsl2:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      # Keep in step with `toolchain` in puy.toml
+      PUY_VERSION: 0.4.0
+      # Without it the installer for Windows asks
+      PUY_ADD_TO_PATH: 0
+      PUYVISOR_E2E_BACKEND: wsl2
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Puy
+        run: |
+          Invoke-RestMethod "https://github.com/puy-lang/puy/releases/download/v$env:PUY_VERSION/install.ps1" | Invoke-Expression
+          "$env:USERPROFILE\.puy\bin" >> $env:GITHUB_PATH
+      - name: Run the VMs
+        shell: bash
+        run: tests/e2e.sh
