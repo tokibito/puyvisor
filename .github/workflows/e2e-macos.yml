@@ -33,13 +33,27 @@ jobs:
         run: |
           sw_vers
           uname -m
-          # To be removed: what cloud-init says
+          # To be removed: is cloud-init of Ubuntu always done?
           macos/build.sh dist/macos-e2e
-          P=$PWD/dist/macos-e2e/puyvisor
+          export P=$PWD/dist/macos-e2e/puyvisor
           export PUYVISOR_HOME=$(mktemp -d "$HOME/.puyvisor-e2e.XXXXXX")
-          trap '"$P" delete --force diag; rm -rf "$PUYVISOR_HOME"' EXIT
-          time "$P" create diag --image ubuntu-24.04 --memory 1024 --disk 8 || true
-          for i in 1 2 3; do
-            time "$P" ssh diag -- 'cloud-init status; echo "code $?"' || echo "ssh: $?"
+          trap 'for n in $("$P" list | tail -n +2 | cut -d" " -f1); do "$P" delete --force $n; done; rm -rf "$PUYVISOR_HOME"' EXIT
+          sysctl -n hw.memsize hw.ncpu; uptime
+          one() {
+            log=$("$P" create "$1" --image "$2" --memory 1024 --disk 8 2>&1) || log="$log (code $?)"
+            code=0; out=$("$P" ssh "$1" -- cloud-init status 2>&1) || code=$?
+            echo "$(date +%T) $1: code $code, $out"
+            if [ "$out" != 'status: done' ] || [ $code != 0 ]; then
+              echo "=== $1"; echo "$log"
+              "$P" ssh "$1" -- 'cloud-init status --long; echo "code $?"; python3 -c "print(1)"; echo "python $?"; cat /run/cloud-init/status.json; uptime; free -m; df -h /; sudo dmesg | tail -40; sudo tail -40 /var/log/cloud-init.log | cut -c1-300; sudo journalctl -b --no-pager -p warning | tail -40' 2>&1 || echo "ssh: $?"
+              sleep 10
+              "$P" ssh "$1" -- 'cloud-init status --long; echo "later $?"' 2>&1 || echo "ssh: $?"
+            fi
+            "$P" delete --force "$1" >/dev/null 2>&1
+          }
+          one first-u ubuntu-24.04
+          one first-d debian-13
+          for r in 1 2 3 4; do
+            one u$r-a ubuntu-24.04 & one u$r-b ubuntu-24.04 & one d$r debian-13 &
+            wait
           done
-          "$P" ssh diag -- 'cloud-init status --long; echo "code $?"; cat /run/cloud-init/status.json /run/cloud-init/result.json; ls -l /run/cloud-init; uptime; free -m; nproc; df -h /; systemctl --failed --no-pager; sudo dmesg | grep -i -E "error|oom|segfault|killed|clock" | tail -30; sudo grep -i -E "warn|error|traceback" /var/log/cloud-init.log | tail -30; sudo journalctl -b --no-pager -p warning | tail -40' || echo "ssh: $?"
