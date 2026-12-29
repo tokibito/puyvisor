@@ -52,54 +52,31 @@ jobs:
           exit 0
 
   trial:
-    runs-on: windows-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
       PUY_VERSION: 0.4.0
-      PUY_ADD_TO_PATH: 0
-      WSL_UTF8: 1
     steps:
       - uses: actions/checkout@v7
-      - run: |
-          Invoke-RestMethod "https://github.com/puy-lang/puy/releases/download/v$env:PUY_VERSION/install.ps1" | Invoke-Expression
-          & "$env:USERPROFILE\.puy\bin\puy.exe" build puyvisor
-      - run: |
-          $PSNativeCommandUseErrorActionPreference = $false
-          $p = (Get-ChildItem -Recurse dist -Filter puyvisor.exe)[0].FullName
-          Measure-Command { & $p create web --image ubuntu-24.04 --memory 1024 --disk 8 --timeout 300 --publish 8090:8000 2>&1 | Out-Host } | Select-Object TotalSeconds
-          Measure-Command { & $p create two --image debian-13 --memory 1024 --disk 8 --timeout 300 2>&1 | Out-Host } | Select-Object TotalSeconds
-          (Get-CimInstance Win32_Processor).Name
-          wsl -d puyvisor --cd / --exec sh -c 'echo $PATH; ls -l /dev/kvm; grep -m1 "model name" /proc/cpuinfo; grep -o -m1 -E "vmx|svm" /proc/cpuinfo; ls /lib/modules; dmesg | grep -i kvm'
-          wsl -d puyvisor --cd / --exec env
-          & $p doctor
-          & $p list
-          & $p ssh web -- "hostname; systemd-detect-virt; echo kept > file; sync"
-          & $p ssh web -- "mkdir w; echo from-web > w/index.html; sudo systemd-run -q python3 -m http.server -d ~/w 8000"
-          & $p ssh two -- "mkdir w; echo from-two > w/index.html; sudo systemd-run -q python3 -m http.server -d ~/w 8080"
-          Start-Sleep 3
-          curl.exe -sS -m 20 http://127.0.0.1:8090/
-          Start-Process -FilePath $p -ArgumentList proxy
-          Start-Sleep 3
-          curl.exe -sS -m 40 http://8000.web.localhost:8000/
-          curl.exe -sS -m 40 http://two.localhost:8000/
-          "idle for longer than WSL waits"
-          Start-Sleep 90
-          curl.exe -sS -m 40 http://two.localhost:8000/
-          & $p list
-          & $p stop web
-          Measure-Command { & $p start web --timeout 300 | Out-Host } | Select-Object TotalSeconds
-          & $p ssh web -- "cat file"
-          $h = [int]((& $p status web | Select-String '^holder').Line -replace '\D')
-          Stop-Process -Force -Id $h; Start-Sleep 5
-          "after the holder was killed:"; & $p list
-          wsl -d puyvisor --cd / --exec sh -c 'ps | grep [q]emu-system | cut -c1-90'
-          & $p start web --no-wait
-          & $p kill web
-          & $p delete web
-          & $p delete two --force
-          wsl -d puyvisor --cd / --exec ls -la /var/lib/puyvisor
-          exit 0
+      - shell: bash
+        run: |
+          curl -fsSL "https://github.com/puy-lang/puy/releases/download/v${PUY_VERSION}/install.sh" | sh
+          echo "$HOME/.puy/bin" >> "$GITHUB_PATH"
+          sudo apt-get update -q >/dev/null; sudo apt-get install -yq qemu-system-x86 qemu-utils >/dev/null
+          sudo chmod 666 /dev/kvm
+      - run: time tests/e2e.sh
       - if: always()
         run: |
-          Get-Content "$env:LOCALAPPDATA\puyvisor\vms\*\*.log" -Tail 30 -ErrorAction SilentlyContinue
-          exit 0
+          puy build puyvisor >/dev/null
+          P=$(find dist -name puyvisor -type f | head -1)
+          git clone -q --depth 1 https://github.com/tokibito/puybox ../puybox && (cd ../puybox && puy build puybox -o /tmp/puybox >/dev/null)
+          $P create box --image ubuntu-24.04
+          $P ssh box -- 'sudo apt-get update -q >/dev/null && sudo apt-get install -yq iproute2 nftables | tail -1'
+          $P ssh box -- 'sudo install /dev/stdin /usr/local/bin/puybox' < /tmp/puybox
+          tar c -C ../puybox/demo compose.yaml | $P ssh box -- 'mkdir -p app && tar x -C app'
+          $P ssh box -- 'cd app && sudo puybox up -d'
+          $P ssh box -- 'cd app && sudo puybox ps'
+          $P proxy & sleep 2
+          curl -sS http://box.localhost:8000/ | grep title
+          $P ssh box -- 'cd app && sudo puybox down --volumes'
+          $P delete --force box
