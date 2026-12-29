@@ -303,3 +303,7 @@ The other documents are in Japanese:
 | [DECISIONS.md](docs/reports/DECISIONS.md) | Decisions and their reasons |
 | [FRICTION.md](docs/reports/FRICTION.md) | Bugs, gaps and rough edges of Puy, with code to reproduce them |
 | [REPORT.md](docs/reports/REPORT.md) | An assessment of Puy, from when only Linux was supported |
+
+## License
+
+[MIT](LICENSE)
