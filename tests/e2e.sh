@@ -1,25 +1,32 @@
 #!/bin/bash
 # Runs real VMs on KVM, or on $PUYVISOR_E2E_BACKEND, one for each image at the same time. Uses a
 # new data directory, with only the downloaded images taken from $PUYVISOR_E2E_IMAGES if that is
-# set, and deletes it. Also runs in the Git Bash of Windows.
+# set, and deletes it. Also runs on macOS and in the Git Bash of Windows.
 # Usage: tests/e2e.sh [IMAGE...]
 set -eu
 cd "$(dirname "$0")/.."
 mkdir -p dist
 windows=
-exe=
+program=dist/puyvisor-e2e
+default=qemu
 case $(uname -s) in
   MINGW* | MSYS*)
     windows=1
-    exe=.exe
+    program=$program.exe
+    default=wsl2
     # Commands for a guest are not paths to translate
     export MSYS_NO_PATHCONV=1 WSL_UTF8=1
     # The ssh of Windows, as outside of Git Bash
     PATH=$(cygpath -u "$SYSTEMROOT")/System32/OpenSSH:$PATH
     ;;
+  Darwin)
+    # Next to its helper. Not in dist/macos, from where VMs may be running
+    program=dist/macos-e2e/puyvisor
+    default=vz
+    ;;
 esac
-puy build puyvisor -o "dist/puyvisor-e2e$exe" >/dev/null
-P=$PWD/dist/puyvisor-e2e$exe
+if [ "$default" = vz ]; then macos/build.sh dist/macos-e2e; else puy build puyvisor -o "$program" >/dev/null; fi
+P=$PWD/$program
 export PUYVISOR_HOME
 PUYVISOR_HOME=$(mktemp -d "$HOME/.puyvisor-e2e.XXXXXX")
 [ -z "$windows" ] || PUYVISOR_HOME=$(cygpath -m "$PUYVISOR_HOME")
@@ -40,7 +47,7 @@ cleanup() {
 }
 trap cleanup EXIT
 [ -z "${PUYVISOR_E2E_BACKEND:-}" ] || "$P" backend "$PUYVISOR_E2E_BACKEND" >/dev/null
-backend=${PUYVISOR_E2E_BACKEND:-$([ -n "$windows" ] && echo wsl2 || echo qemu)}
+backend=${PUYVISOR_E2E_BACKEND:-$default}
 if [ -n "${PUYVISOR_E2E_IMAGES:-}" ]; then
   mkdir -m 700 "$PUYVISOR_HOME/images"
   cp "$PUYVISOR_E2E_IMAGES"/*.img "$PUYVISOR_E2E_IMAGES"/*.json "$PUYVISOR_HOME/images/"
@@ -65,6 +72,8 @@ machines() {
       found=$(wsl -d puyvisor --cd / --exec ps -o args) || return
       echo "$found" | grep -c "^qemu-system-x86_64 -name $vm " || true
       ;;
+    # The pgrep of macOS cannot count
+    vz) pgrep -f "puyvisor-vz .*$PUYVISOR_HOME/vms/$vm/" | wc -l | tr -d ' ' ;;
     *) pgrep -fc "^qemu-system-x86_64 -name $vm " || true ;;
   esac
 }

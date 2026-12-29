@@ -1,0 +1,36 @@
+# Real VMs with Virtualization.framework on macOS. By hand: Actions > E2E with macOS > Run workflow
+name: E2E with macOS
+
+on:
+  workflow_dispatch:
+  # Only to try the workflow, to be removed
+  push:
+    branches: [claude/intelligent-cerf-2lld96]
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    # The Macs of GitHub with Apple silicon are VMs, which cannot run VMs
+    runs-on: [self-hosted, macOS]
+    timeout-minutes: 30
+    env:
+      # Keep in step with `toolchain` in puy.toml
+      PUY_VERSION: 0.4.0
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Puy
+        # This Mac stays after the job, so not in its home, where its user may have another version
+        shell: bash
+        run: |
+          export PUY_HOME="$RUNNER_TEMP/puy"
+          curl -fsSL "https://github.com/puy-lang/puy/releases/download/v${PUY_VERSION}/install.sh" | sh
+          echo "PUY_HOME=$PUY_HOME" >> "$GITHUB_ENV"
+          echo "$PUY_HOME/bin" >> "$GITHUB_PATH"
+      - name: Run the VMs
+        shell: bash
+        run: |
+          sw_vers
+          uname -m
+          tests/e2e.sh
