@@ -21,6 +21,8 @@ type
 function SetupCommands(const Spec: TMachineSpec; const Id: string; SshPort: Integer): TArray<
   TArray<string>
 >;
+// Whether VBoxHeadless could not start the VM because another session still has it
+function IsLocked(const Log: string): Boolean;
 
 implementation
 
@@ -340,6 +342,13 @@ begin
   TFile.Delete(Path);
 end;
 
+// The UUID is new, so the session is that of the last VBoxManage, which may take a moment to close
+// after the program has ended
+function IsLocked(const Log: string): Boolean;
+begin
+  Result := Log.Contains('VBOX_E_INVALID_OBJECT_STATE') and Log.Contains('LockMachine(');
+end;
+
 function TVirtualBoxPlatform.StartMachine(const Spec: TMachineSpec): IMachine;
 begin
   if Spec.Arch <> 'amd64' then
@@ -356,33 +365,34 @@ begin
   for var Args in SetupCommands(Spec, Id, SshPort) do
     Manage(Args);
   var LogPath := TPath.Combine(Spec.Directory, 'virtualbox.log');
-  var Process := TCommand.Create(ProgramPath('VBoxHeadless'))
+  var Command := TCommand.Create(ProgramPath('VBoxHeadless'))
       .Args(['--startvm', Id, '--vrde', 'off'])
       .Stdin(TStdio.Null)
       .Stdout(TStdio.FromFile(LogPath))
       .Stderr(TStdio.ToStdout)
       .NewProcessGroup
-      .KillOnParentExit
-      .Spawn;
-  var Status: TExitStatus;
+      .KillOnParentExit;
   var Deadline := TInstant.Now.AddMillis(StartTimeoutMs);
-  while not Process.TryWait(Status) do
-  begin
-    if MachineState(Id) = 'running' then
-      Exit(TVirtualBoxMachine.Create(Process, Id, LogPath, SshPort, Spec.Ports));
-    if TInstant.Now > Deadline then
+  var Status: TExitStatus;
+  var Log := '';
+  repeat
+    if Log <> '' then
+      Sleep(500);
+    var Process := Command.Spawn;
+    while not Process.TryWait(Status) do
     begin
-      Process.Kill;
-      raise EPuyvisor.Create('VirtualBox does not start the VM; see ' + LogPath);
+      if MachineState(Id) = 'running' then
+        Exit(TVirtualBoxMachine.Create(Process, Id, LogPath, SshPort, Spec.Ports));
+      if TInstant.Now > Deadline then
+      begin
+        Process.Kill;
+        raise EPuyvisor.Create('VirtualBox does not start the VM; see ' + LogPath);
+      end;
+      Sleep(200);
     end;
-    Sleep(200);
-  end;
-  raise EPuyvisor.Create(
-    Format(
-      'VirtualBox ended with %s: %s',
-      [Status.ToString, PlainText(TFile.ReadAllText(LogPath)).Trim]
-    )
-  );
+    Log := PlainText(TFile.ReadAllText(LogPath)).Trim;
+  until not IsLocked(Log) or (TInstant.Now > Deadline);
+  raise EPuyvisor.Create(Format('VirtualBox ended with %s: %s', [Status.ToString, Log]));
 end;
 
 function TVirtualBoxPlatform.Autostart(

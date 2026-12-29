@@ -35,4 +35,17 @@ begin
   Assert(Settings.EndsWith(' --nat-pf1 publish-8443,tcp,0.0.0.0,8443,,443'));
 end;
 
+[Test]
+procedure TellsALockFromOtherErrors;
+const
+  Locked =
+      'VBoxHeadless.exe: error: The machine ''puyvisor-web'' is already locked for a session (or being unlocked)'#10 +
+      'VBoxHeadless.exe: error: Details: code VBOX_E_INVALID_OBJECT_STATE (0x80bb0007), component MachineWrap'#10 +
+      'VBoxHeadless.exe: error: Context: "LockMachine(session, LockType_VM)" at line 1286 of file VBoxHeadless.cpp';
+begin
+  Assert(IsLocked(Locked));
+  Assert(not IsLocked('VBoxHeadless: error: Details: code NS_ERROR_FAILURE (0x80004005)'));
+  Assert(not IsLocked(''));
+end;
+
 end.
