@@ -70,7 +70,7 @@ jobs:
             macos-*)
               # Its last step fails, as this Mac is a VM itself. So look at the results instead
               macos/build.sh "$out" || true
-              codesign --verify --strict "$out/puyvisor-vz"
+              codesign --verify --strict "$out/puyvisor" "$out/puyvisor-vz"
               codesign --display --entitlements - "$out/puyvisor-vz" | grep -F com.apple.security.virtualization
               test "$(lipo -archs "$out/puyvisor")" = "$(lipo -archs "$out/puyvisor-vz")"
               "$out/puyvisor" version
@@ -129,10 +129,12 @@ jobs:
         with:
           name: puyvisor-windows-x64
           path: dist
+      - name: Unpack
+        # The bash there has no unzip
+        shell: pwsh
+        run: Expand-Archive dist/puyvisor-windows-x64.zip -DestinationPath dist
       - name: Run the VMs
-        run: |
-          unzip -q dist/puyvisor-windows-x64.zip -d dist
-          PUYVISOR_E2E_PROGRAM=dist/puyvisor-windows-x64/puyvisor.exe tests/e2e.sh
+        run: PUYVISOR_E2E_PROGRAM=dist/puyvisor-windows-x64/puyvisor.exe tests/e2e.sh
 
   publish:
     if: github.event_name == 'push'

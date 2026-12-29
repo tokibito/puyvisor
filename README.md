@@ -241,7 +241,8 @@ dist/macos/puyvisor create web --image ubuntu-24.04
 
 - This makes two programs, `puyvisor` and `puyvisor-vz`. Always keep them in the same folder. `puyvisor-vz` runs the VMs and is
   signed with the entitlement for virtualization.
-- To use them on another Mac, they need a signature with a Developer ID (`SIGN_AS`) and notarization.
+- The signature is ad hoc, without a Developer ID or notarization. The programs also run on another Mac, but macOS may block
+  them there if they were downloaded with a browser. `SIGN_AS` sets another identity.
 - On Apple Silicon, the VMs are arm64, and so are the containers in them. Container images need an arm64 version.
 - A guest reaches services of the host through an address such as `192.168.64.1`, unless they listen only on `127.0.0.1`.
 - macOS may ask for access to the local network. puyvisor also works without it, through the `nc` of macOS, but more slowly.
