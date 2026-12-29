@@ -3,9 +3,6 @@ name: E2E with WSL2
 
 on:
   workflow_dispatch:
-  # To be removed: tries the workflow before it is on the default branch
-  push:
-    branches: [claude/pensive-hawking-jcxqdv]
 
 permissions:
   contents: read

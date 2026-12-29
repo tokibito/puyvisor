@@ -16,8 +16,9 @@
 | [008](008-verify-apple-silicon.md) | Apple Silicon の Mac で確かめる | 確認 | 高 |
 | [009](009-verify-vscode.md) | VS Code からの接続を確かめる | 確認 | 高 |
 | [010](010-verify-skill.md) | Claude Code が手順書どおりに案内するか確かめる | 確認 | 中 |
-| [011](011-ci-real-vms.md) | macOS の e2e を必要なときに動かす | 開発 | 中 |
+| [011](011-ci-real-vms.md) | Windows と macOS の e2e を必要なときに動かす | 開発 | 中 |
 | [012](012-wsl2-publish-lan.md) | WSL2 で LAN にポートを公開する | 機能 | 低 |
 | [013](013-macos-console.md) | macOS で起動の記録を `logs` に出す | 改善 | 低 |
 | [014](014-ssh-while-booting.md) | 起動途中の VM への `ssh` が、何も言わずに失敗することがある | 不具合 | 低 |
 | [015](015-old-documents.md) | 古くなった文書と下調べを整理する | 開発 | 低 |
+| [016](016-ci-virtualbox.md) | Windows の VirtualBox の e2e を手動で動かす | 開発 | 中 |
