@@ -125,7 +125,8 @@ puyvisor run web（Windows の保持プロセス）──子──▶ wsl.exe �
 
 - `puyvisor-vz`（`macos/vz/`、Objective-C）を子プロセスとして動かす。資格と署名が要るのはこれだけ。標準入力の `stop` と `kill` で
   操作し、標準入力が閉じると VM を止める。macOS の `KillOnParentExit` は強制終了に効かないので、これで補う
-- ディスクは raw。穴のあるファイルなので、使った分しか場所を取らない
+- ディスクは raw。穴のあるファイルなので、使った分しか場所を取らない。ホストのキャッシュを必ず使わせる。既定（自動）では、
+  Linux のゲストが起動の途中で壊れることがあった
 - ネットワークは NAT。ゲストの IP は、`/var/db/dhcpd_leases` か ARP の表を MAC アドレスで引いて知る。systemd の DHCP は
   既定では MAC アドレスを名乗らないので、cloud-init の `network-config` で名乗らせる。MAC アドレスは `vz.mac` に取っておく
 - 保持プロセスが、SSH と公開するポートを `Puyvisor.Relay` で中継する。IP は接続のたびに調べるので、変わってもよい。

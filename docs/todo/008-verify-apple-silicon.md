@@ -3,11 +3,9 @@
 - 種類: 確認
 - 優先度: 高
 
-ビルドと単体テストは GitHub の Apple Silicon で通る。VM の起動は Intel の Mac でしか確かめていない（GitHub の Apple Silicon は
-VM の中なので、VM を動かせない）。
+ビルド、VM の作成（`ubuntu-24.04` と `debian-13`）、`stop`、`start`、`proxy` は、実機（macOS 27.2）の「E2E with macOS」で通る。
+残りは次のとおり。
 
-- [ ] `macos/build.sh` の最後に `ok` と出る
-- [ ] `create web --image ubuntu-24.04` と `--image debian-13` で VM ができる（arm64 のイメージ）
-- [ ] `stop`、`start`、`proxy`、`autostart` が動く
+- [ ] `autostart` が動く
 - [ ] 「ローカルネットワーク」の許可を求める画面が出るか。許可したときと拒んだときの両方で動く
 - [ ] VM の中で puybox の arm64 版が動く
