@@ -33,6 +33,7 @@ check() (
   expect 'cloud-init is done' 'status: done' "$("$P" ssh "$vm" -- cloud-init status)"
   expect 'has its name' "$vm" "$("$P" ssh "$vm" -- hostname)"
   expect 'passes the exit code on' 7 "$("$P" ssh "$vm" -- exit 7 || echo $?)"
+  expect 'passes the standard input on' given "$(echo 'echo given' | "$P" ssh "$vm" -- bash -s)"
   "$P" ssh "$vm" -- 'echo kept > file; sync'
   expect 'is not deleted while it runs' refused "$("$P" delete "$vm" 2>/dev/null || echo refused)"
   "$P" stop "$vm" >/dev/null

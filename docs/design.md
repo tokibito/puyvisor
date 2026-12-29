@@ -1,6 +1,6 @@
 # puyvisor の設計
 
-Debian と Ubuntu の VM をヘッドレスで常駐させ、その中で GitHub Actions の runner を動かす。
+Debian と Ubuntu の VM を作り、ヘッドレスで常駐させる汎用の道具。ゲストの中で何を動かすかには関わらない。
 Puy 0.4.0 の標準機能だけで書く。今あるのは Linux（x86_64）版で、Windows（Hyper-V）と
 macOS（Virtualization.framework）は、同じインターフェースの裏に後から足す。
 
@@ -30,8 +30,6 @@ macOS（Virtualization.framework）は、同じインターフェースの裏に
 | `puyvisor logs NAME` | ゲストのシリアルコンソールの記録 |
 | `puyvisor run NAME` | VM を持つプロセスを前面で動かす（自動起動の設定から呼ぶ） |
 | `puyvisor autostart NAME` | systemd の設定ファイルを出力する。登録はしない |
-| `puyvisor runner install NAME` | ゲストに runner を入れる |
-| `puyvisor runner register NAME --url URL` | 標準入力の登録トークンで登録し、サービスとして動かす |
 
 終了コードは、成功が 0、失敗が 1、使い方の誤りが 2。`ssh` はゲストのコマンドの終了コードを返す。
 
@@ -80,7 +78,7 @@ systemd ─────────────同じ `run`───────
 
 `IMachine` は `RequestStop`、`Kill`、`Exited`（終わりを待つ future）、`SshEndpoint`（SSH の
 ホストとポート）を持つ。macOS の拡張の
-`TVzMachine` と同じ粒度にしてある。保持プロセス、イメージ、初期設定、runner、CLI は OS を知らない。
+`TVzMachine` と同じ粒度にしてある。保持プロセス、イメージ、初期設定、CLI は OS を知らない。
 
 ## 置き場所
 
@@ -88,7 +86,6 @@ systemd ─────────────同じ `run`───────
 
 ```
 images/ID.img, ID.json        照合済みのイメージと、そのハッシュ・取得元・日時
-runner/                       照合済みの runner のアーカイブ
 locks/                        ロック用の空ファイル（消さない）
 vms/NAME/vm.json              CPU、メモリ、前回の SSH のポートなど
 vms/NAME/disk.img             ディスク（イメージとは独立。形式は OS ごとに決める）
@@ -123,25 +120,7 @@ Puy で書き、読み取り専用のディスクとしてつなぐ。
   1 は失敗。ssh 自身の失敗（255）は、まだつながらないものとして期限まで繰り返す
 - SSH は `127.0.0.1` のポートからゲストの 22 番へ転送する。外からは届かない。ポートは起動のたびに確かめ、
   前回のものがふさがっていれば別のものを選ぶ。相手はポートでなく `HostKeyAlias` で見分ける
+- QEMU の user モードでは、ゲストの `10.0.2.2` と、UDP の `255.255.255.255` がホストの `127.0.0.1` に届く。
+  puyvisor はこれを断たない。IPv6 の同じ道は QEMU 側で無効にする
 - ユーザーの `~/.ssh/config` と ssh-agent は使わない（`-F /dev/null`、`IdentitiesOnly=yes`）
 - apt は dpkg のロックを 300 秒まで待つ（初回起動の自動更新とぶつかるため）
-
-## runner
-
-`install` と `register` に分ける。`install` の後は、登録トークンを渡せば動く。
-
-`install`: GitHub の API から最新版（または `--runner-version`）のファイル名と SHA-256 を得て、ホストで取得と照合をし、
-SSH でゲストの root だけが書ける場所へ送り、`/opt/actions-runner` に展開する。専用ユーザー `runner` を作り、依存パッケージを入れる。
-`runner` に sudo は与えない（要るなら `--sudo`）。
-QEMU の user モードではゲストの `10.0.2.2` と、UDP の `255.255.255.255` がホストの `127.0.0.1` に届くので、
-`runner` からの通信を nftables で断つ。systemd のユニットはここで有効にし、`.runner`（登録済みの印）があるときだけ動く。
-
-`register`: 登録トークンの通り道は次のとおり。
-
-1. 標準入力から 1 行読む。端末なら画面に出さない。コマンドラインの引数と環境変数では受け取らない
-2. SSH の標準入力でゲストのスクリプトに渡す。引数、ファイル、記録には書かない
-3. スクリプトは `runner` に切り替わった後で標準入力から読み、環境変数 `ACTIONS_RUNNER_INPUT_TOKEN` で
-   `config.sh` に渡す。`ps` や sudo の記録には出ず、読めるのは `runner` と root だけ
-4. 登録と同じ 1 回の SSH で、`install` で置いた systemd のユニットを動かす。付属の `svc.sh` は使わない
-
-puyvisor はトークンを作らず、GitHub の認証情報も受け取らない。
