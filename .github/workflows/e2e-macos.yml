@@ -3,9 +3,14 @@ name: E2E with macOS
 
 on:
   workflow_dispatch:
+    inputs:
+      release_run:
+        description: ID of a run of "Release", to test its archive instead of a new build
 
 permissions:
   contents: read
+  # For the archive of another run
+  actions: read
 
 concurrency: e2e-macos
 
@@ -37,6 +42,20 @@ jobs:
           curl -fsSL "https://github.com/puy-lang/puy/releases/download/v${PUY_VERSION}/install.sh" | sh
           echo "PUY_HOME=$PUY_HOME" >> "$GITHUB_ENV"
           echo "$PUY_HOME/bin" >> "$GITHUB_PATH"
+      - name: Get the archive of a release
+        if: inputs.release_run
+        uses: actions/download-artifact@v8
+        with:
+          name: puyvisor-macos-arm64
+          path: dist
+          run-id: ${{ inputs.release_run }}
+          github-token: ${{ github.token }}
+      - name: Unpack it
+        if: inputs.release_run
+        shell: bash
+        run: |
+          tar xzf dist/puyvisor-macos-arm64.tar.gz -C dist
+          echo "PUYVISOR_E2E_PROGRAM=dist/puyvisor-macos-arm64/puyvisor" >> "$GITHUB_ENV"
       - name: Run the VMs
         shell: bash
         run: tests/e2e.sh

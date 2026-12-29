@@ -1,0 +1,164 @@
+# Builds the archives of a release, and tries them with real VMs. A tag `v*` also publishes them.
+# On a pull request or by hand they are only kept with the run, for a look before the tag
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - macos/build.sh
+      - macos/vz.entitlements
+      - macos/vz/**
+      - puy.toml
+      - tests/e2e.sh
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    # Unlike the default `bash -e` it also sets pipefail
+    shell: bash
+
+env:
+  # Keep in step with `toolchain` in puy.toml
+  PUY_VERSION: 0.4.0
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Compare the versions
+        run: |
+          package=$(sed -n 's/^version = "\(.*\)"$/\1/p' puy.toml)
+          program=$(sed -n "s/^ *AppVersion = '\(.*\)';$/\1/p" src/Puyvisor.Common.pas)
+          echo "puy.toml: $package, AppVersion: $program, ref: $GITHUB_REF"
+          [ -n "$package" ]
+          [ "$package" = "$program" ]
+          [ "$GITHUB_EVENT_NAME" != push ] || [ "$GITHUB_REF_NAME" = "v$package" ]
+
+  build:
+    needs: version
+    strategy:
+      matrix:
+        include:
+          - { target: linux-x64, os: ubuntu-24.04 }
+          - { target: windows-x64, os: ubuntu-24.04 }
+          # Each on its own kind of Mac, as clang builds puyvisor-vz for the one it runs on
+          - { target: macos-arm64, os: macos-15 }
+          - { target: macos-x64, os: macos-15-intel }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Puy
+        run: |
+          curl -fsSL "https://github.com/puy-lang/puy/releases/download/v${PUY_VERSION}/install.sh" | sh
+          echo "$HOME/.puy/bin" >> "$GITHUB_PATH"
+      - name: Build
+        run: |
+          out=dist/puyvisor-$TARGET
+          mkdir -p "$out"
+          case $TARGET in
+            macos-*)
+              # Its last step fails, as this Mac is a VM itself. So look at the results instead
+              macos/build.sh "$out" || true
+              codesign --verify --strict "$out/puyvisor-vz"
+              codesign --display --entitlements - "$out/puyvisor-vz" | grep -F com.apple.security.virtualization
+              test "$(lipo -archs "$out/puyvisor")" = "$(lipo -archs "$out/puyvisor-vz")"
+              "$out/puyvisor" version
+              "$out/puyvisor" list
+              ;;
+            windows-*) puy build puyvisor --target "$TARGET" -o "$out/puyvisor.exe" ;;
+            *) puy build puyvisor --target "$TARGET" -o "$out/puyvisor" ;;
+          esac
+      - name: Pack
+        run: |
+          name=puyvisor-$TARGET
+          puy licenses --with-text --include-toolchain --target "$TARGET" > "dist/$name/LICENSES.txt"
+          cp README.md "dist/$name/"
+          cd dist
+          case $TARGET in
+            windows-*) zip -r "$name.zip" "$name" ;;
+            # Without the attributes of macOS, which other tars complain about
+            macos-*) COPYFILE_DISABLE=1 tar czf "$name.tar.gz" "$name" ;;
+            *) tar czf "$name.tar.gz" "$name" ;;
+          esac
+      - uses: actions/upload-artifact@v7
+        with:
+          name: puyvisor-${{ matrix.target }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+          if-no-files-found: error
+
+  linux:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: puyvisor-linux-x64
+          path: dist
+      - name: Install QEMU
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq qemu-system-x86 qemu-utils
+          sudo chmod 666 /dev/kvm
+      - name: Run the VMs
+        run: |
+          tar xzf dist/puyvisor-linux-x64.tar.gz -C dist
+          PUYVISOR_E2E_PROGRAM=dist/puyvisor-linux-x64/puyvisor tests/e2e.sh
+
+  windows:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: puyvisor-windows-x64
+          path: dist
+      - name: Run the VMs
+        run: |
+          unzip -q dist/puyvisor-windows-x64.zip -d dist
+          PUYVISOR_E2E_PROGRAM=dist/puyvisor-windows-x64/puyvisor.exe tests/e2e.sh
+
+  publish:
+    if: github.event_name == 'push'
+    needs: [linux, windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Publish
+        run: |
+          cd assets
+          sha256sum puyvisor-* > SHA256SUMS
+          cat SHA256SUMS
+          # It is there already when the tag was made with a release on the web, or in a second try
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" --clobber -- *
+          else
+            options=(--verify-tag --generate-notes --title "$GITHUB_REF_NAME")
+            case $GITHUB_REF_NAME in *-*) options+=(--prerelease) ;; esac
+            gh release create "$GITHUB_REF_NAME" "${options[@]}" -- *
+          fi

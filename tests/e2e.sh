@@ -5,6 +5,7 @@
 # With $PUYVISOR_E2E_ROOT, the data directories are made there, and those that runs which were cut
 # short have left there are deleted first, with their VMs. `--clean` does only that.
 # With $PUYVISOR_E2E_ONE_BY_ONE there is only one VM at a time, for a computer that is short of memory.
+# $PUYVISOR_E2E_PROGRAM is a program to test instead of a new build, relative to the repository.
 # Usage: tests/e2e.sh [IMAGE... | --clean]
 set -eu
 cd "$(dirname "$0")/.."
@@ -28,7 +29,13 @@ case $(uname -s) in
     default=vz
     ;;
 esac
-if [ "$default" = vz ]; then macos/build.sh dist/macos-e2e; else puy build puyvisor -o "$program" >/dev/null; fi
+if [ -n "${PUYVISOR_E2E_PROGRAM:-}" ]; then
+  program=$PUYVISOR_E2E_PROGRAM
+elif [ "$default" = vz ]; then
+  macos/build.sh dist/macos-e2e
+else
+  puy build puyvisor -o "$program" >/dev/null
+fi
 P=$PWD/$program
 export PUYVISOR_HOME
 root=${PUYVISOR_E2E_ROOT:-}
