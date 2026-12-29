@@ -7,6 +7,8 @@ on:
 permissions:
   contents: read
 
+concurrency: e2e-macos
+
 jobs:
   macos:
     # The Macs of GitHub with Apple silicon are VMs, which cannot run VMs
@@ -17,8 +19,16 @@ jobs:
       PUY_VERSION: 0.4.0
       # This Mac has other work, and little memory left
       PUYVISOR_E2E_ONE_BY_ONE: 1
+      # Not in the home, as the log is public and would show the user's name. The directory of the
+      # job is too long for the sockets
+      PUYVISOR_E2E_ROOT: /Users/Shared/puyvisor-e2e
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+        env:
+          # Otherwise it copies the user's .gitconfig, and logs its path
+          HOME: /var/empty
       - name: Install Puy
         # This Mac stays after the job, so not in its home, where its user may have another version
         shell: bash
@@ -30,3 +40,9 @@ jobs:
       - name: Run the VMs
         shell: bash
         run: tests/e2e.sh
+      - name: Delete what is left after a cancellation
+        if: always()
+        shell: bash
+        run: |
+          tests/e2e.sh --clean
+          rmdir "$PUYVISOR_E2E_ROOT"
