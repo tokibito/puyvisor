@@ -202,11 +202,12 @@ end;
 function KvmProblem: string;
 begin
   Result := '';
-  // The kernel of WSL has KVM as a module that nothing loads by itself
+  // The kernel of WSL has KVM as a module that nothing loads by itself. Alpine has no link for
+  // this program of busybox
   var Tries: TArray<TArray<string>> := [
     ['test', '-c', '/dev/kvm'],
-    ['modprobe', 'kvm_intel'],
-    ['modprobe', 'kvm_amd']
+    ['busybox', 'modprobe', 'kvm_intel'],
+    ['busybox', 'modprobe', 'kvm_amd']
   ];
   var Reasons := '';
   for var Args in Tries do
