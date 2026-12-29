@@ -77,10 +77,44 @@ $ puyvisor image remove debian-13
 
 ### ネットワーク
 
-- ゲストから外へは NAT でつながります。外からゲストへ届くのは、ホストの `127.0.0.1` からの SSH だけです
+- ゲストから外へは NAT でつながります。外からゲストへ届くのは、ホストの `127.0.0.1` からの SSH と、下の方法で
+  公開したポートだけです
 - **ゲストからは、`10.0.2.2` を通してホストの `127.0.0.1` で待ち受けるサービスに届きます。** ホストの LAN 側の
   アドレスや、同じ LAN の機器にも届きます。信頼できないコードを動かすときは、ゲストの中のファイアウォールなどで
   断ってください（ゲストの root は、それを外せます）
+
+ゲストの TCP のポートは、ホストのポートを通して公開できます。書き方は `[アドレス:]ホストのポート:ゲストのポート` です。
+
+```console
+$ puyvisor create web --publish 8080:80 --publish 8443:443
+$ puyvisor publish web 8000:8000       # 後から足す
+$ puyvisor unpublish web 8443          # ホストのポートを指定してやめる
+$ puyvisor status web                  # 公開しているポートを見る
+```
+
+- `publish` と `unpublish` は、VM を次に起動したときから効きます。動いている VM は `stop` してから `start` してください
+  （ゲストの中での再起動では変わりません）
+- アドレスを省くと `127.0.0.1` で待ち受け、ホストの中からだけつなげます。`0.0.0.0:8080:80` のように書くと、
+  同じ LAN のほかの機器からもつなげます
+- ゲストのサーバーは、ゲストの `127.0.0.1` だけでなく、`0.0.0.0` などで待ち受けている必要があります
+- ホストのポートがふさがっていると、VM は起動しません。1023 以下のポートは、ふつう root でないと使えません
+
+### コンテナを動かす（puybox）
+
+[puybox](https://github.com/tokibito/puybox) は、`compose.yaml` のコンテナを Docker なしで動かす道具です。root で動き、
+使い捨ての仮想マシンの中で使うことを勧めているので、puyvisor の VM と組み合わせられます。`compose.yaml` で
+`ports: ["8080:80"]` としたコンテナに、ホストからつなぐ例です。
+
+```console
+$ puyvisor create box --image ubuntu-24.04 --publish 8080:8080
+$ puyvisor ssh box -- 'sudo apt-get update && sudo apt-get install -y iproute2 nftables'
+$ puyvisor ssh box -- 'sudo install /dev/stdin /usr/local/bin/puybox' < puybox   # Linux x64 の実行ファイル
+$ tar c compose.yaml | puyvisor ssh box -- 'mkdir -p app && tar x -C app'
+$ puyvisor ssh box -- 'cd app && sudo puybox up -d'
+$ curl http://127.0.0.1:8080/
+```
+
+`compose.yaml` の `ports` に `127.0.0.1:8080:80` のようにアドレスを書くと、ゲストの中からしかつなげません。
 
 ## 自動起動
 

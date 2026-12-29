@@ -19,6 +19,7 @@ uses
   Puy.Tasks,
   Puyvisor.Common,
   Puyvisor.Control,
+  Puyvisor.Ports,
   Puyvisor.Vms,
   System.IOUtils,
   System.SysUtils;
@@ -39,9 +40,10 @@ type
     FStopping: Boolean;
     FKilling: Boolean;
     FStartedAt: string;
+    FPorts: TArray<TPublishedPort>;
     procedure PressButton;
   public
-    constructor Create;
+    constructor Create(const APorts: TArray<TPublishedPort>);
     // The VM runs. Does what was asked for in the meantime
     procedure Attach(const AMachine: IMachine);
     procedure BeginStop;
@@ -49,8 +51,9 @@ type
     function Handle(const Request: TControlRequest): TControlReply;
   end;
 
-constructor THolder.Create;
+constructor THolder.Create(const APorts: TArray<TPublishedPort>);
 begin
+  FPorts := APorts;
   FStartedAt := TInstant.FromUnixSeconds(TInstant.Now.ToUnixSeconds).ToString;
 end;
 
@@ -123,6 +126,7 @@ begin
   Result.Ok := True;
   Result.Pid := Integer(GetProcessId);
   Result.StartedAt := FStartedAt;
+  Result.Ports := FPorts;
   if FMachine <> nil then
   begin
     Result.SshHost := FMachine.SshEndpoint.Host;
@@ -156,6 +160,7 @@ begin
   Result.SeedPath := VmFile(Vm.Name, 'seed.iso');
   Result.ConsolePath := VmFile(Vm.Name, 'console.log');
   Result.PreferredSshPort := Vm.SshPort;
+  Result.Ports := Vm.Ports;
 end;
 
 function HoldVm(const Name: string; const Platform: IPlatform): Integer;
@@ -170,7 +175,7 @@ begin
     RecordHolder(Name);
     var SocketPath := VmFile(Name, 'control.sock');
     DeleteIfExists(SocketPath);
-    var Holder := THolder.Create;
+    var Holder := THolder.Create(Vm.Ports);
     // Before the VM, so that one that hangs at its start can be stopped, too
     var Listener := TUnixListener.Listen(SocketPath);
     TFile.SetPermissions(SocketPath, OwnerOnlyFile);
@@ -195,10 +200,7 @@ begin
     RotateConsole(VmFile(Name, 'console.log'));
     var Machine := Platform.StartMachine(MakeSpec(Vm));
     if Vm.SshPort <> Machine.SshEndpoint.Port then
-    begin
-      Vm.SshPort := Machine.SshEndpoint.Port;
-      SaveVm(Vm);
-    end;
+      SaveSshPort(Name, Machine.SshEndpoint.Port);
     Holder.Attach(Machine);
     Note(
       Format('%s runs, SSH at %s:%d', [Name, Machine.SshEndpoint.Host, Machine.SshEndpoint.Port])

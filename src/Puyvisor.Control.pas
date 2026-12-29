@@ -6,6 +6,7 @@ interface
 
 uses
   Puy.Net.Sockets,
+  Puyvisor.Ports,
   System.SysUtils;
 
 type
@@ -22,6 +23,7 @@ type
     Pid: Integer;
     SshHost: string;
     SshPort: Integer;
+    Ports: TArray<TPublishedPort>;
     StartedAt: string;
   end;
 
