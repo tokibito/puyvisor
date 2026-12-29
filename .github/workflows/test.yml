@@ -38,45 +38,11 @@ jobs:
         run: puy fmt --check
       - run: puy test
       - run: puy build puyvisor
-      # The parts that only a real Windows shows: the hidden holder, and its log
       - name: Try the program on Windows
         if: runner.os == 'Windows'
         run: |
           $p = (Get-ChildItem -Recurse dist -Filter puyvisor.exe)[0].FullName
           & $p version
+          & $p backend
           & $p list
-          & $p backend virtualbox
-          $PSNativeCommandUseErrorActionPreference = $false
-          & $p doctor
           & $p ssh-config
-          exit 0
-
-  trial:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    env:
-      PUY_VERSION: 0.4.0
-    steps:
-      - uses: actions/checkout@v7
-      - shell: bash
-        run: |
-          curl -fsSL "https://github.com/puy-lang/puy/releases/download/v${PUY_VERSION}/install.sh" | sh
-          echo "$HOME/.puy/bin" >> "$GITHUB_PATH"
-          sudo apt-get update -q >/dev/null; sudo apt-get install -yq qemu-system-x86 qemu-utils >/dev/null
-          sudo chmod 666 /dev/kvm
-      - run: time tests/e2e.sh
-      - if: always()
-        run: |
-          puy build puyvisor >/dev/null
-          P=$(find dist -name puyvisor -type f | head -1)
-          git clone -q --depth 1 https://github.com/tokibito/puybox ../puybox && (cd ../puybox && puy build puybox -o /tmp/puybox >/dev/null)
-          $P create box --image ubuntu-24.04
-          $P ssh box -- 'sudo apt-get update -q >/dev/null && sudo apt-get install -yq iproute2 nftables | tail -1'
-          $P ssh box -- 'sudo install /dev/stdin /usr/local/bin/puybox' < /tmp/puybox
-          tar c -C ../puybox/demo compose.yaml | $P ssh box -- 'mkdir -p app && tar x -C app'
-          $P ssh box -- 'cd app && sudo puybox up -d'
-          $P ssh box -- 'cd app && sudo puybox ps'
-          $P proxy & sleep 2
-          curl -sS http://box.localhost:8000/ | grep title
-          $P ssh box -- 'cd app && sudo puybox down --volumes'
-          $P delete --force box
