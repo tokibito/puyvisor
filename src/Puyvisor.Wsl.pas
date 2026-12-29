@@ -208,11 +208,16 @@ begin
     ['modprobe', 'kvm_intel'],
     ['modprobe', 'kvm_amd']
   ];
+  var Reasons := '';
   for var Args in Tries do
-    if InDistribution(Args).Stdin(TStdio.Null).Output(False).Status.Success then
+  begin
+    var Output := InDistribution(Args).Stdin(TStdio.Null).Output(False);
+    if Output.Status.Success then
       Exit;
+    Reasons := (Reasons + #10 + MessageOf(Output)).Trim;
+  end;
   Result := 'KVM does not work in WSL: it needs Windows 11, virtualization turned on in the ' +
-      'firmware, and no `nestedVirtualization=false` in .wslconfig';
+      'firmware, and no `nestedVirtualization=false` in .wslconfig'#10 + Reasons;
 end;
 
 procedure EnsureDistribution;
