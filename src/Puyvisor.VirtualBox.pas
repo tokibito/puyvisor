@@ -21,7 +21,7 @@ type
 function SetupCommands(const Spec: TMachineSpec; const Id: string; SshPort: Integer): TArray<
   TArray<string>
 >;
-// Whether VBoxHeadless could not start the VM because another session still has it
+// Whether a program of VirtualBox failed because another session still has the VM
 function IsLocked(const Log: string): Boolean;
 
 implementation
@@ -43,6 +43,7 @@ const
   Controller = 'SATA';
   CommandTimeoutMs = 60000;
   StartTimeoutMs = 60000;
+  LockTimeoutMs = 10000;
 
 type
   TVirtualBoxMachine = class(TRefObject, IMachine)
@@ -108,9 +109,22 @@ begin
       Exit(Line.Trim);
 end;
 
+// The session of one VBoxManage may take a moment to close after the program has ended, and then
+// the next program cannot have the VM. Nothing has changed yet when this fails
+function IsLocked(const Log: string): Boolean;
+begin
+  Result := Log.Contains('VBOX_E_INVALID_OBJECT_STATE') and Log.Contains('LockMachine(');
+end;
+
 function Manage(const Args: TArray<string>): string;
 begin
+  var Deadline := TInstant.Now.AddMillis(LockTimeoutMs);
   var Output := RunManage(Args);
+  while not Output.Status.Success and IsLocked(Output.StderrText) and (TInstant.Now < Deadline) do
+  begin
+    Sleep(500);
+    Output := RunManage(Args);
+  end;
   if not Output.Status.Success then
     raise EPuyvisor.Create(Format('VBoxManage %s failed: %s', [Args[0], ErrorText(Output)]));
   Result := Output.StdoutText;
@@ -340,13 +354,6 @@ begin
     end;
   end;
   TFile.Delete(Path);
-end;
-
-// The UUID is new, so the session is that of the last VBoxManage, which may take a moment to close
-// after the program has ended
-function IsLocked(const Log: string): Boolean;
-begin
-  Result := Log.Contains('VBOX_E_INVALID_OBJECT_STATE') and Log.Contains('LockMachine(');
 end;
 
 function TVirtualBoxPlatform.StartMachine(const Spec: TMachineSpec): IMachine;
