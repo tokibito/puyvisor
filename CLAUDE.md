@@ -36,7 +36,8 @@ PUYVISOR_E2E_BACKEND=virtualbox tests/e2e.sh    # with another backend
 ## CI
 
 - Pull requests run the unit tests on Linux, Windows and macOS, and the e2e tests on Linux (KVM). They run no VMs on Windows and
-  macOS, except when they change how a release is built: then `Release` also runs a VM with WSL2. After changing one of these, start its workflow by hand on the branch:
+  macOS, except when they change how a release is built: then `Release` also runs VMs with WSL2. After changing one of these,
+  start its workflow by hand on the branch:
 
   | Changed | Workflow |
   | --- | --- |
