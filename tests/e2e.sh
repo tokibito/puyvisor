@@ -38,6 +38,7 @@ check() (
   expect 'has its name' "$vm" "$("$P" ssh "$vm" -- hostname)"
   expect 'passes the exit code on' 7 "$("$P" ssh "$vm" -- exit 7 || echo $?)"
   expect 'passes the standard input on' given "$(echo 'echo given' | "$P" ssh "$vm" -- bash -s)"
+  expect 'is reached with the configuration of ssh' "$vm" "$(ssh -F "$PUYVISOR_HOME/ssh_config" "puyvisor-$vm" hostname)"
   serve='mkdir -p www && echo served > www/index.html && sudo systemd-run -q python3 -m http.server -d ~/www 8000'
   "$P" ssh "$vm" -- "$serve"
   expect 'publishes a port' served "$(fetch "$port")"
@@ -63,6 +64,7 @@ check() (
   "$P" kill "$vm" >/dev/null
   expect 'is killed' stopped "$(state)"
   "$P" delete "$vm" >/dev/null
+  expect 'leaves the configuration of ssh' 0 "$(grep -c "^Host puyvisor-$vm\$" "$PUYVISOR_HOME/ssh_config" || true)"
   expect 'is deleted' gone "$("$P" status "$vm" 2>/dev/null || echo gone)"
 )
 

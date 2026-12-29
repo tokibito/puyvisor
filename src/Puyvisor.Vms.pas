@@ -53,6 +53,10 @@ function ChangePorts(
   const Removed: TArray<Integer>
 ): TArray<TPublishedPort>;
 
+// The configuration of ssh for the VMs that have been started once. It follows their changes
+function SshConfigPath: string;
+procedure UpdateSshConfig;
+
 // Who has the lock may start, change and delete the VM; the holder has it as long as the VM
 // runs. Raises when somebody has it for longer than a moment
 function LockVm(const Name: string): TFileLock;
@@ -202,6 +206,7 @@ begin
       Vm.SshPort := Port;
     end
   );
+  UpdateSshConfig;
 end;
 
 function ChangePorts(
@@ -220,6 +225,36 @@ begin
     end
   );
   Result := Ports;
+end;
+
+function SshConfigPath: string;
+begin
+  Result := TPath.Combine(DataDirectory, 'ssh_config');
+end;
+
+procedure UpdateSshConfig;
+begin
+  EnsurePrivateDirectory(LocksDirectory);
+  // So that the last one to write has seen the changes of all
+  var Lock := TFileLock.Acquire(TPath.Combine(LocksDirectory, 'ssh_config.lock'));
+  try
+    var Text := '# puyvisor writes this file'#10;
+    for var Name in VmNames do
+      try
+        var Vm := LoadVm(Name);
+        if Vm.SshPort > 0 then
+          Text := Text + #10 + SshConfigEntry(Name, VmDirectory(Name), Vm.SshPort);
+      except
+        on E: ECanceledError do
+          raise;
+        // A broken VM, or one that is gone by now, must not stop the others
+        on E: Exception do
+          Continue;
+      end;
+    WriteFileAtomic(SshConfigPath, Text);
+  finally
+    Lock.Release;
+  end;
 end;
 
 function IsLocked(const Name: string): Boolean;
@@ -523,6 +558,7 @@ begin
   finally
     Lock.Release;
   end;
+  UpdateSshConfig;
 end;
 
 end.

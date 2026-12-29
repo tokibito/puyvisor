@@ -22,6 +22,12 @@ function SshCommand(
   Interactive: Boolean
 ): TCommand;
 
+// The entry of a VM in a configuration file of ssh, for VS Code and other programs
+function SshConfigEntry(const VmName, Directory: string; Port: Integer): string;
+
+// Makes the ssh configuration at ConfigPath read IncludedPath. False when it does already
+function IncludeInSshConfig(const ConfigPath, IncludedPath: string): Boolean;
+
 implementation
 
 uses
@@ -90,6 +96,47 @@ begin
   Result.Arg(GuestUser + '@' + Endpoint.Host);
   if RemoteCommand <> '' then
     Result.Args(['--', RemoteCommand]);
+end;
+
+function SshConfigEntry(const VmName, Directory: string; Port: Integer): string;
+begin
+  Result := string.Join(
+    #10,
+    [
+      'Host ' + HostAlias(VmName),
+      '  HostName 127.0.0.1',
+      '  Port ' + Port.ToString,
+      '  User ' + GuestUser,
+      '  IdentityFile ' + FileOption(TPath.Combine(Directory, 'id_ed25519')),
+      '  IdentitiesOnly yes',
+      '  UserKnownHostsFile ' + FileOption(TPath.Combine(Directory, 'known_hosts')),
+      '  HostKeyAlias ' + HostAlias(VmName),
+      '  StrictHostKeyChecking yes',
+      '  ServerAliveInterval 15',
+      ''
+    ]
+  );
+end;
+
+function IncludeInSshConfig(const ConfigPath, IncludedPath: string): Boolean;
+begin
+  var Line := 'Include "' + IncludedPath + '"';
+  // As bytes: the file is the user's, in whatever encoding
+  var Old: TBytes := nil;
+  if TFile.Exists(ConfigPath) then
+    Old := TFile.ReadAllBytes(ConfigPath)
+  else
+  begin
+    EnsurePrivateDirectory(TPath.GetDirectoryName(ConfigPath));
+    TFile.CreateNew(ConfigPath, OwnerOnlyFile).Close;
+  end;
+  for var Known in TEncoding.Latin1.GetString(Old).Split([#10]) do
+    if Known.Trim = TEncoding.Latin1.GetString(TEncoding.UTF8.GetBytes(Line)) then
+      Exit(False);
+  // At the top: further down it would belong to the `Host` before it. Not by renaming a new
+  // file, as this one may be a link
+  TFile.WriteAllBytes(ConfigPath, TEncoding.UTF8.GetBytes(Line + #10#10) + Old);
+  Result := True;
 end;
 
 end.
