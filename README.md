@@ -258,14 +258,26 @@ A VM keeps the backend it was made with, whatever you choose later.
 
 ### Windows (experimental)
 
-In PowerShell:
+In PowerShell, this installs the latest release, or updates to it:
+
+```
+irm https://raw.githubusercontent.com/tokibito/puyvisor/main/install.ps1 | iex
+```
+
+[The script](install.ps1) checks the hash of the download and puts `puyvisor.exe` in `%LOCALAPPDATA%\Programs\puyvisor`. It needs
+no administrator and does not change `PATH`; it prints the lines that do. `$env:PUYVISOR_VERSION` and
+`$env:PUYVISOR_INSTALL_DIR` choose another version or folder.
+
+To install by hand instead:
 
 ```
 curl.exe -fLO https://github.com/tokibito/puyvisor/releases/latest/download/puyvisor-windows-x64.zip
 Expand-Archive puyvisor-windows-x64.zip -DestinationPath .
 ```
 
-Put the folder `puyvisor-windows-x64` where you want to keep it and add it to `PATH`. Then, in a new terminal:
+Put the folder `puyvisor-windows-x64` where you want to keep it and add it to `PATH`.
+
+Then, in a new terminal:
 
 ```
 puyvisor backend virtualbox          # only to use VirtualBox instead of WSL2

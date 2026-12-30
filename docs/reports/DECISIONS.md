@@ -172,3 +172,12 @@
 - sudo は使わず、シェルの設定も書き換えない。`PATH` に足す行を表示するだけにする
 - 代わりに、main に入れた時点で利用者に届く。CI で `tests/install.sh` を動かし、偽のリリースで確かめる
 - ほかの案: Puy と同じく、リリースの配布物に入れる。スクリプトと配布物の版はそろうが、上の 2 点で劣る
+
+## 24. Windows 用の `install.ps1` も main から配り、`PATH` は変えない
+
+- 選んだ案: 23 と同じ形にする。`irm … | iex` で実行し、`%LOCALAPPDATA%\Programs\puyvisor` に入れ、`PATH` に足す行は表示だけする
+- 理由: 利用者の設定は、頼まれたときだけ変える。データの `%LOCALAPPDATA%\puyvisor` とは分け、消すときに混ざらないようにする
+- VM の実行中も更新できるよう、古い `puyvisor.exe` は名前を変えて残し、次の更新で消す
+- `Expand-Archive` と `Get-FileHash` は使わない。Windows PowerShell 5.1 ではスクリプトとして実装されていて、既定の実行ポリシー
+  （Restricted）で止まるおそれがあるため、.NET を直接呼ぶ
+- ほかの案: Puy のように、`PATH` に足すかを尋ねる

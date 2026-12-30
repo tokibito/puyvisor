@@ -13,6 +13,7 @@ puy fmt                                         # format; CI runs `puy fmt --che
 puy test                                        # unit tests
 puy build puyvisor -o dist/puyvisor             # Linux; also --target windows-x64, macos-arm64 and others
 tests/install.sh                                # install.sh, with a made-up release
+powershell -File tests/install.ps1              # the same for install.ps1, on Windows
 macos/build.sh                                  # only on a Mac
 tests/e2e.sh                                    # real VMs; needs KVM and QEMU on Linux
 PUYVISOR_E2E_BACKEND=virtualbox tests/e2e.sh    # with another backend
@@ -31,7 +32,8 @@ PUYVISOR_E2E_BACKEND=virtualbox tests/e2e.sh    # with another backend
 - Keep differences between systems inside these four units where possible. Elsewhere, use `OnWindows` and `OnMacOS` of `Common`.
 - `macos/vz/`, `macos/build.sh`: the helper program for macOS and the build. Except for the `vz.entitlements` it is signed with,
   the rest of `macos/` is a record of early experiments and not used.
-- `install.sh`: installs the latest release on Linux and macOS. Users run it straight from `main`, so a merge publishes it at once.
+- `install.sh` (Linux and macOS), `install.ps1` (Windows): install the latest release. Users run them straight from `main`, so a
+  merge publishes them at once.
 - `docs/design.md`: how it is built now. `docs/todo/`: open tasks, one file each.
 - `docs/reports/`: decisions, problems of Puy, and the assessment of Puy.
 
