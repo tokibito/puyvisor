@@ -173,6 +173,18 @@ number in front, as in `http://3000.web.localhost:8000/`. `http://localhost:8000
 - WebSocket works. HTTPS and connections from other computers do not. Only one proxy can run at a time.
 - The server must listen on `0.0.0.0` or similar. If it restricts host names, allow names like `web.localhost`.
 
+### Using your SSH keys in a guest
+
+```
+puyvisor ssh -A web                  # or --forward-agent
+```
+
+With `-A`, `ssh` and `git` in the guest can use the keys in the SSH agent of the host, for example to reach another server. The
+keys themselves are not copied. Start `ssh-agent` and add your key with `ssh-add` first, in the same terminal.
+
+- While you are connected, root in the guest can use the keys as well. Use `-A` only with VMs you trust.
+- On Windows, Git Bash and PowerShell use different agents. puyvisor uses the one that `ssh-add` uses in the same terminal.
+
 ### Connecting from VS Code
 
 ```

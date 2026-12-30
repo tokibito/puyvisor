@@ -6,6 +6,8 @@
 # short have left there are deleted first, with their VMs. `--clean` does only that.
 # With $PUYVISOR_E2E_ONE_BY_ONE there is only one VM at a time, for a computer that is short of memory.
 # $PUYVISOR_E2E_PROGRAM is a program to test instead of a new build, relative to the repository.
+# With $PUYVISOR_E2E_AGENT_SERVICE, forwards the agent service of Windows, too, which has to run and gets
+# a key for a moment.
 # Usage: tests/e2e.sh [IMAGE... | --clean]
 set -eu
 cd "$(dirname "$0")/.."
@@ -113,6 +115,28 @@ kill_holder() {
   if [ -n "$windows" ]; then taskkill /F /PID "$holder" >/dev/null; else kill -9 "$holder"; fi
 }
 
+# Whether the guest sees the key in an agent: `forwarded git -A`, where `git` is any agent started
+# with `ssh-agent`, and `service` the one of Windows
+forwarded() (
+  set -eu
+  agent=$1; shift
+  folder=$(mktemp -d)
+  key=$folder/key
+  if [ "$agent" = service ]; then
+    key=$(cygpath -m "$key")
+    trap 'ssh-add -q -d "$key" 2>/dev/null; rm -rf "$folder"' EXIT
+  else
+    # Only the ssh of Git Bash can reach the agent of Git Bash
+    [ -z "$windows" ] || PATH=/usr/bin:$PATH
+    eval "$(ssh-agent)" >/dev/null
+    trap 'ssh-agent -k >/dev/null; rm -rf "$folder"' EXIT
+  fi
+  ssh-keygen -q -t ed25519 -N '' -C "agent-$vm" -f "$key"
+  ssh-add -q "$key"
+  seen=$("$P" ssh "$@" "$vm" -- 'ssh-add -L 2>&1 || true')
+  case $seen in *"agent-$vm"*) echo yes ;; *) echo no ;; esac
+)
+
 check() (
   set -eu
   vm=e2e-$(echo "$1" | tr -d .)
@@ -124,6 +148,11 @@ check() (
   expect 'passes the exit code on' 7 "$("$P" ssh "$vm" -- exit 7 || echo $?)"
   expect 'passes the standard input on' given "$(echo 'echo given' | "$P" ssh "$vm" -- bash -s)"
   expect 'is reached with the configuration of ssh' "$vm" "$(ssh -F "$PUYVISOR_HOME/ssh_config" "puyvisor-$vm" hostname)"
+  expect 'forwards the agent when asked to' yes "$(forwarded git -A)"
+  expect 'forwards no agent otherwise' no "$(forwarded git)"
+  if [ -n "${PUYVISOR_E2E_AGENT_SERVICE:-}" ]; then
+    expect 'forwards the agent of Windows' yes "$(forwarded service -A)"
+  fi
   serve='mkdir -p www && echo served > www/index.html && sudo systemd-run -q python3 -m http.server -d ~/www 8000'
   "$P" ssh "$vm" -- "$serve"
   expect 'publishes a port' served "$(fetch "$port")"

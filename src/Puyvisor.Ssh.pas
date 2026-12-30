@@ -14,13 +14,18 @@ procedure GenerateKey(const Path, Comment: string);
 function HostAlias(const VmName: string): string;
 
 // `ssh` into the VM whose directory is Directory. RemoteCommand goes to a shell in the guest;
-// empty for a login. Interactive leaves it to ssh whether there is a terminal
+// empty for a login. Interactive leaves it to ssh whether there is a terminal. ForwardAgent lets
+// the guest use the keys in the agent of the user
 function SshCommand(
   const VmName, Directory: string;
   const Endpoint: TEndpoint;
   const RemoteCommand: string;
-  Interactive: Boolean
+  Interactive: Boolean;
+  ForwardAgent: Boolean = False
 ): TCommand;
+
+// Raises when there is no agent with keys to forward
+procedure CheckAgent;
 
 // The entry of a VM in a configuration file of ssh, for VS Code and other programs
 function SshConfigEntry(const VmName, Directory: string; Port: Integer): string;
@@ -60,10 +65,12 @@ function SshCommand(
   const VmName, Directory: string;
   const Endpoint: TEndpoint;
   const RemoteCommand: string;
-  Interactive: Boolean
+  Interactive: Boolean;
+  ForwardAgent: Boolean = False
 ): TCommand;
 begin
-  // The configuration and the agent of the user have no say here
+  // The configuration of the user has no say here, nor the agent unless it is forwarded. Even then
+  // `IdentitiesOnly` keeps its keys out of the login
   Result := TCommand.Create('ssh').Args([
     '-F',
     'none',
@@ -72,7 +79,7 @@ begin
     '-o',
     'IdentitiesOnly=yes',
     '-o',
-    'IdentityAgent=none',
+    IfThen(ForwardAgent, 'ForwardAgent=yes', 'IdentityAgent=none'),
     '-o',
     'UserKnownHostsFile=' + FileOption(TPath.Combine(Directory, 'known_hosts')),
     '-o',
@@ -97,6 +104,24 @@ begin
   Result.Arg(GuestUser + '@' + Endpoint.Host);
   if RemoteCommand <> '' then
     Result.Args(['--', RemoteCommand]);
+end;
+
+procedure CheckAgent;
+const
+  NoKeys = 1;
+begin
+  // From `PATH` like ssh, so that both are of the same kind: on Windows, the ssh of Git and the one
+  // of Microsoft each have an agent of their own
+  var Found := TCommand.Create('ssh-add').Arg('-l').Stdin(TStdio.Null).Output(False).Status;
+  if Found.Success then
+    Exit;
+  if Found.Code = NoKeys then
+    raise EPuyvisor.Create('the SSH agent has no keys; add one with `ssh-add`');
+  var Start := 'run `eval "$(ssh-agent)"` and then `ssh-add`';
+  if OnWindows then
+    Start := 'in Git Bash, ' + Start + '; in PowerShell, run `Set-Service ssh-agent -StartupType ' +
+        'Automatic; Start-Service ssh-agent` once as administrator, and then `ssh-add`';
+  raise EPuyvisor.Create('cannot reach an SSH agent to forward; ' + Start);
 end;
 
 function SshConfigEntry(const VmName, Directory: string; Port: Integer): string;
