@@ -45,18 +45,38 @@ sudo usermod -aG kvm "$USER"      # if you may not use /dev/kvm; then log in aga
 
 ## Installation
 
-Download it from the [releases](https://github.com/tokibito/puyvisor/releases). This is for Linux;
-[Windows](#windows-experimental) and [macOS](#macos-experimental) are described below.
+On Linux and macOS, this installs the latest [release](https://github.com/tokibito/puyvisor/releases). For Windows, see
+[below](#windows-experimental).
+
+```
+curl -fsSL https://raw.githubusercontent.com/tokibito/puyvisor/main/install.sh | sh
+```
+
+[The script](install.sh) checks the hash of the download and puts the program in `~/.local/bin`. It does not use sudo, and does
+not change the settings of your shell: if that folder is not in `PATH`, it prints the line to add. Then check whether this
+computer has what is needed:
+
+```
+puyvisor doctor
+```
+
+Run the script again to update. To install another version or use another folder, set these for `sh`:
+
+```
+curl -fsSL https://raw.githubusercontent.com/tokibito/puyvisor/main/install.sh | PUYVISOR_VERSION=0.1.0 PUYVISOR_INSTALL_DIR=~/bin sh
+```
+
+### Installing by hand
+
+This is for Linux:
 
 ```
 curl -fLO https://github.com/tokibito/puyvisor/releases/latest/download/puyvisor-linux-x64.tar.gz
 tar xzf puyvisor-linux-x64.tar.gz
 install -D puyvisor-linux-x64/puyvisor ~/.local/bin/puyvisor
-puyvisor doctor
 ```
 
-`puyvisor doctor` checks whether this computer has what is needed. If the shell does not find `puyvisor`, add `~/.local/bin` to
-`PATH`.
+If the shell does not find `puyvisor`, add `~/.local/bin` to `PATH`.
 
 To check a download, compare it with the hashes of the release before you unpack it:
 
@@ -260,7 +280,8 @@ puyvisor ssh web
 
 ### macOS (experimental)
 
-For Apple Silicon. On an Intel Mac, write `x64` for `arm64`; that one has not been tried with a VM yet.
+[Install it](#installation) with the same command as on Linux, or by hand as here for Apple Silicon. On an Intel Mac, write `x64`
+for `arm64`; that one has not been tried with a VM yet.
 
 ```
 curl -fLO https://github.com/tokibito/puyvisor/releases/latest/download/puyvisor-macos-arm64.tar.gz
@@ -320,6 +341,7 @@ Everything is in `~/.local/share/puyvisor` (or under `XDG_DATA_HOME`), and on Wi
 puy fmt --check
 puy test                             # unit tests
 puy build puyvisor -o dist/puyvisor
+tests/install.sh                     # install.sh, with a made-up release
 tests/e2e.sh                         # real VMs, in a new data folder that is deleted at the end
 ```
 

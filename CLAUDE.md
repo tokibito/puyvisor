@@ -12,6 +12,7 @@ Puy is fixed at 0.4.0 in `puy.toml` (see the README for installing it).
 puy fmt                                         # format; CI runs `puy fmt --check`
 puy test                                        # unit tests
 puy build puyvisor -o dist/puyvisor             # Linux; also --target windows-x64, macos-arm64 and others
+tests/install.sh                                # install.sh, with a made-up release
 macos/build.sh                                  # only on a Mac
 tests/e2e.sh                                    # real VMs; needs KVM and QEMU on Linux
 PUYVISOR_E2E_BACKEND=virtualbox tests/e2e.sh    # with another backend
@@ -30,6 +31,7 @@ PUYVISOR_E2E_BACKEND=virtualbox tests/e2e.sh    # with another backend
 - Keep differences between systems inside these four units where possible. Elsewhere, use `OnWindows` and `OnMacOS` of `Common`.
 - `macos/vz/`, `macos/build.sh`: the helper program for macOS and the build. Except for the `vz.entitlements` it is signed with,
   the rest of `macos/` is a record of early experiments and not used.
+- `install.sh`: installs the latest release on Linux and macOS. Users run it straight from `main`, so a merge publishes it at once.
 - `docs/design.md`: how it is built now. `docs/todo/`: open tasks, one file each.
 - `docs/reports/`: decisions, problems of Puy, and the assessment of Puy.
 
