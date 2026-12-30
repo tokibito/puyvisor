@@ -67,10 +67,13 @@ puyvisor doctor
 
 - The scripts ([install.sh](install.sh), [install.ps1](install.ps1)) check the hash of the download. They need neither root nor
   an administrator.
-- The program goes to `~/.local/bin`, and on Windows to `%LOCALAPPDATA%\Programs\puyvisor`. If that folder is not in `PATH`, the
-  script does not change your settings, but prints what to run or add.
+- The program goes to `~/.local/bin`, and on Windows to `%LOCALAPPDATA%\Programs\puyvisor`. If that folder is not in `PATH`,
+  `install.ps1` asks whether to add it, and `install.sh` prints the line to add to the profile of your shell.
 - The environment variables `PUYVISOR_VERSION` (such as `0.1.0`) and `PUYVISOR_INSTALL_DIR` choose another version or folder. On
   Linux and macOS, set them for `sh`: `curl ... | PUYVISOR_VERSION=0.1.0 sh`.
+- `install.sh` never asks anything. For `install.ps1` in a script or CI, set `$env:PUYVISOR_SILENT = '1'` first: it then asks
+  nothing, prints only errors, and adds the folder to `PATH`, also for the next steps of GitHub Actions. With
+  `$env:PUYVISOR_ADD_TO_PATH = '0'` it leaves `PATH` alone.
 
 ### Installing by hand
 
