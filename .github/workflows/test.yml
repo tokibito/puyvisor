@@ -41,6 +41,11 @@ jobs:
         run: |
           shellcheck install.sh tests/install.sh
           tests/install.sh
+      - name: Test the installer on Windows
+        if: runner.os == 'Windows'
+        # Windows PowerShell 5.1, which comes with Windows
+        shell: powershell
+        run: tests/install.ps1
       - run: puy test
       - run: puy build puyvisor
       - name: Try the program on Windows
