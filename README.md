@@ -74,8 +74,9 @@ puyvisor doctor
 
 ### Installing by hand
 
-Download the archive for your computer and `SHA256SUMS` from the [latest release](https://github.com/tokibito/puyvisor/releases/latest), compare the
-hash, and put the program in a folder in `PATH`. For Linux:
+Download the archive for your computer and `SHA256SUMS` from the
+[latest release](https://github.com/tokibito/puyvisor/releases/latest), compare the hash, and put the program in a folder in
+`PATH`. For Linux:
 
 ```
 curl -fLO https://github.com/tokibito/puyvisor/releases/latest/download/puyvisor-linux-x64.tar.gz

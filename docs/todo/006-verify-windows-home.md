@@ -15,3 +15,5 @@ VM が遅くなることがある。
 - [ ] `stop` と `start` の後もつながる
 - [ ] VM の中で puybox を動かし、`proxy` を通してブラウザで見られる
 - [ ] Vagrant の VM に影響がない
+
+007 の主な項目も終わっていれば、README の Windows から experimental を外す（DECISIONS の 25）。
