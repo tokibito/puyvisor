@@ -219,6 +219,8 @@ Puy で書き、読み取り専用のディスクとしてつなぐ。
 - どれも同じ名前のフォルダを 1 つ含み、実行ファイル、README、`LICENSES.txt`（`puy licenses` の出力）が入る。ほかに
   `SHA256SUMS` を並べる
 - ファイル名に版を入れないので、`releases/latest/download/ファイル名` がいつも最新を指す
+- `install.sh` は `releases/latest/download` から落とし、`SHA256SUMS` と比べてから `~/.local/bin` に入れる。配布物の名前や中の
+  フォルダを変えるときは、これも直す。利用者は main のものを直接実行する（DECISIONS の 23）
 - `v0.2.0-rc.1` のように `-` を含む版は、プレリリースになる
 - Linux の arm64 版は作らない。Linux の仕組みが x86_64 の QEMU だけのため
 - macOS は ad-hoc 署名、Windows は未署名で配る（DECISIONS の 21 と 22）

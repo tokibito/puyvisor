@@ -36,6 +36,11 @@ jobs:
       - name: Check the format
         if: runner.os == 'Linux'
         run: puy fmt --check
+      - name: Test the installer
+        if: runner.os == 'Linux'
+        run: |
+          shellcheck install.sh tests/install.sh
+          tests/install.sh
       - run: puy test
       - run: puy build puyvisor
       - name: Try the program on Windows
@@ -79,6 +84,7 @@ jobs:
           curl -fsSL "https://github.com/puy-lang/puy/releases/download/v${PUY_VERSION}/install.sh" | sh
           echo "$HOME/.puy/bin" >> "$GITHUB_PATH"
       - run: puy test
+      - run: tests/install.sh
       - name: Build
         # Its last step fails, as this Mac is a VM itself
         run: |
