@@ -9,3 +9,5 @@
 - [ ] `autostart` が動く
 - [ ] 「ローカルネットワーク」の許可を求める画面が出るか。許可したときと拒んだときの両方で動く
 - [ ] VM の中で puybox の arm64 版が動く
+
+終わったら、README の macOS から experimental を外し、Intel の Mac だけに残す（DECISIONS の 25）。

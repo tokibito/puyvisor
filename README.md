@@ -45,45 +45,48 @@ sudo usermod -aG kvm "$USER"      # if you may not use /dev/kvm; then log in aga
 
 ## Installation
 
-On Linux and macOS, this installs the latest [release](https://github.com/tokibito/puyvisor/releases). For Windows, see
-[below](#windows-experimental).
+One line installs the latest [release](https://github.com/tokibito/puyvisor/releases). Run it again to update.
+
+**Linux and macOS**:
 
 ```
 curl -fsSL https://raw.githubusercontent.com/tokibito/puyvisor/main/install.sh | sh
 ```
 
-[The script](install.sh) checks the hash of the download and puts the program in `~/.local/bin`. It does not use sudo, and does
-not change the settings of your shell: if that folder is not in `PATH`, it prints the line to add. Then check whether this
-computer has what is needed:
+**Windows**, in PowerShell:
+
+```
+irm https://raw.githubusercontent.com/tokibito/puyvisor/main/install.ps1 | iex
+```
+
+Then check whether this computer has what is needed:
 
 ```
 puyvisor doctor
 ```
 
-Run the script again to update. To install another version or use another folder, set these for `sh`:
-
-```
-curl -fsSL https://raw.githubusercontent.com/tokibito/puyvisor/main/install.sh | PUYVISOR_VERSION=0.1.0 PUYVISOR_INSTALL_DIR=~/bin sh
-```
+- The scripts ([install.sh](install.sh), [install.ps1](install.ps1)) check the hash of the download. They need neither root nor
+  an administrator.
+- The program goes to `~/.local/bin`, and on Windows to `%LOCALAPPDATA%\Programs\puyvisor`. If that folder is not in `PATH`, the
+  script does not change your settings, but prints what to run or add.
+- The environment variables `PUYVISOR_VERSION` (such as `0.1.0`) and `PUYVISOR_INSTALL_DIR` choose another version or folder. On
+  Linux and macOS, set them for `sh`: `curl ... | PUYVISOR_VERSION=0.1.0 sh`.
 
 ### Installing by hand
 
-This is for Linux:
+Download the archive for your computer and `SHA256SUMS` from the
+[latest release](https://github.com/tokibito/puyvisor/releases/latest), compare the hash, and put the program in a folder in
+`PATH`. For Linux:
 
 ```
 curl -fLO https://github.com/tokibito/puyvisor/releases/latest/download/puyvisor-linux-x64.tar.gz
+curl -fLO https://github.com/tokibito/puyvisor/releases/latest/download/SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS
 tar xzf puyvisor-linux-x64.tar.gz
 install -D puyvisor-linux-x64/puyvisor ~/.local/bin/puyvisor
 ```
 
-If the shell does not find `puyvisor`, add `~/.local/bin` to `PATH`.
-
-To check a download, compare it with the hashes of the release before you unpack it:
-
-```
-curl -fLO https://github.com/tokibito/puyvisor/releases/latest/download/SHA256SUMS
-sha256sum -c --ignore-missing SHA256SUMS
-```
+On macOS, the archive has two programs, `puyvisor` and `puyvisor-vz`. Put both in the same folder.
 
 ### Building from source
 
@@ -258,26 +261,7 @@ A VM keeps the backend it was made with, whatever you choose later.
 
 ### Windows (experimental)
 
-In PowerShell, this installs the latest release, or updates to it:
-
-```
-irm https://raw.githubusercontent.com/tokibito/puyvisor/main/install.ps1 | iex
-```
-
-[The script](install.ps1) checks the hash of the download and puts `puyvisor.exe` in `%LOCALAPPDATA%\Programs\puyvisor`. It needs
-no administrator and does not change `PATH`; it prints the lines that do. `$env:PUYVISOR_VERSION` and
-`$env:PUYVISOR_INSTALL_DIR` choose another version or folder.
-
-To install by hand instead:
-
-```
-curl.exe -fLO https://github.com/tokibito/puyvisor/releases/latest/download/puyvisor-windows-x64.zip
-Expand-Archive puyvisor-windows-x64.zip -DestinationPath .
-```
-
-Put the folder `puyvisor-windows-x64` where you want to keep it and add it to `PATH`.
-
-Then, in a new terminal:
+[Install it](#installation), and in a new terminal:
 
 ```
 puyvisor backend virtualbox          # only to use VirtualBox instead of WSL2
@@ -292,23 +276,19 @@ puyvisor ssh web
 
 ### macOS (experimental)
 
-[Install it](#installation) with the same command as on Linux, or by hand as here for Apple Silicon. On an Intel Mac, write `x64`
-for `arm64`; that one has not been tried with a VM yet.
+[Install it](#installation), and then:
 
 ```
-curl -fLO https://github.com/tokibito/puyvisor/releases/latest/download/puyvisor-macos-arm64.tar.gz
-tar xzf puyvisor-macos-arm64.tar.gz
-mkdir -p ~/.local/bin
-install puyvisor-macos-arm64/puyvisor puyvisor-macos-arm64/puyvisor-vz ~/.local/bin/
-export PATH="$HOME/.local/bin:$PATH"
 puyvisor doctor
 puyvisor create web --image ubuntu-24.04
+puyvisor ssh web
 ```
 
+- Tried on Apple Silicon. The program for an Intel Mac has not been tried with a VM yet.
 - There are two programs, `puyvisor` and `puyvisor-vz`. Always keep them in the same folder. `puyvisor-vz` runs the VMs and is
   signed with the entitlement for virtualization.
 - The signature is ad hoc, without a Developer ID or notarization. The programs also run on another Mac, but macOS may block
-  them there if they were downloaded with a browser, so use `curl` as above. When you build, `SIGN_AS` sets another identity.
+  them there if they were downloaded with a browser, so use the script or `curl`. When you build, `SIGN_AS` sets another identity.
 - On Apple Silicon, the VMs are arm64, and so are the containers in them. Container images need an arm64 version.
 - A guest reaches services of the host through an address such as `192.168.64.1`, unless they listen only on `127.0.0.1`.
 - macOS may ask for access to the local network. puyvisor also works without it, through the `nc` of macOS, but more slowly.
@@ -354,6 +334,7 @@ puy fmt --check
 puy test                             # unit tests
 puy build puyvisor -o dist/puyvisor
 tests/install.sh                     # install.sh, with a made-up release
+powershell -File tests/install.ps1   # install.ps1, on Windows
 tests/e2e.sh                         # real VMs, in a new data folder that is deleted at the end
 ```
 

@@ -11,3 +11,5 @@ GitHub の Windows（AMD の CPU、WSL 3.0.5）では、KVM も含めて確認�
 - [ ] PC のスリープから戻った後も、VM につながる
 - [ ] 社内ネットワークで、Alpine の `apk add` が通る。プロキシが要るなら、渡し方を考える
 - [ ] VirtualBox 方式と速さを比べる
+
+006 も終わっていれば、主な項目が済んだところで README の Windows から experimental を外す（DECISIONS の 25）。

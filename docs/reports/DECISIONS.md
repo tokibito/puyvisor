@@ -181,3 +181,12 @@
 - `Expand-Archive` と `Get-FileHash` は使わない。Windows PowerShell 5.1 ではスクリプトとして実装されていて、既定の実行ポリシー
   （Restricted）で止まるおそれがあるため、.NET を直接呼ぶ
 - ほかの案: Puy のように、`PATH` に足すかを尋ねる
+
+## 25. Windows と macOS は、実機での確認が済むまで experimental とする
+
+- 選んだ案: README の experimental は、次の条件で外す
+  - macOS（Apple Silicon）: 課題 008 が終わったとき。Intel の Mac は、実機で VM を動かすまで experimental のまま残す
+  - Windows: 課題 006 と 007 の主な項目が終わったとき。`autostart`（003）は条件にせず、使えないことを README に書いておく
+- 理由: どちらも e2e では VM が動くが、普段の使い方（スリープからの復帰、ほかの仮想化ソフトとの同居、`autostart` など）を
+  実機で確かめ終えていない。条件がないと、いつまでも外せない
+- ほかの案: e2e が通っているので、今外す（上の確認で問題が出たときに、利用者が先に当たる）
