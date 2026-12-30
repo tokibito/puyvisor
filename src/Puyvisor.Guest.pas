@@ -7,7 +7,11 @@ uses
   Puy.Process;
 
 // Commands in the guest; raises when the VM does not run
-function GuestCommand(const Name, RemoteCommand: string; Interactive: Boolean = False): TCommand;
+function GuestCommand(
+  const Name, RemoteCommand: string;
+  Interactive: Boolean = False;
+  ForwardAgent: Boolean = False
+): TCommand;
 
 // Waits until the guest can be reached and cloud-init is done. Raises when it failed, or when
 // the time is over
@@ -28,13 +32,24 @@ const
   // `cloud-init status`: it is done, but had to pass over something
   CloudInitDegraded = 2;
 
-function GuestCommand(const Name, RemoteCommand: string; Interactive: Boolean = False): TCommand;
+function GuestCommand(
+  const Name, RemoteCommand: string;
+  Interactive: Boolean = False;
+  ForwardAgent: Boolean = False
+): TCommand;
 begin
   LoadVm(Name);
   var Status := VmStatus(Name);
   if not (Status.State in [TVmState.Running, TVmState.Stopping]) then
     raise EPuyvisor.Create(Format('the VM `%s` is %s', [Name, StateText(Status.State)]));
-  Result := SshCommand(Name, VmDirectory(Name), Status.Ssh, RemoteCommand, Interactive);
+  Result := SshCommand(
+    Name,
+    VmDirectory(Name),
+    Status.Ssh,
+    RemoteCommand,
+    Interactive,
+    ForwardAgent
+  );
 end;
 
 procedure WaitUntilReady(const Name: string; Seconds: Integer);

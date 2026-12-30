@@ -7,7 +7,7 @@
 | 番号 | 課題 | 種類 | 優先度 |
 | --- | --- | --- | --- |
 | [001](001-release.md) | 最初のリリースを出す | 機能 | 高 |
-| [002](002-project-file.md) | 構成ファイルと `up` / `down` | 機能 | 中 |
+| [002](002-project-file.md) | 構成ファイルと `up` / `down` / `provision` | 機能 | 中 |
 | [003](003-windows-autostart.md) | Windows の自動起動 | 機能 | 中 |
 | [004](004-puybox-json.md) | puybox に `ps --json` を足す | 機能（puybox） | 低 |
 | [005](005-puybox-bind-mounts.md) | puybox でホストのフォルダを使えるようにする | 機能（puybox） | 中 |
@@ -20,3 +20,4 @@
 | [013](013-macos-console.md) | macOS で起動の記録を `logs` に出す | 改善 | 低 |
 | [014](014-ssh-while-booting.md) | 起動途中の VM への `ssh` が、何も言わずに失敗することがある | 不具合 | 低 |
 | [015](015-old-documents.md) | 古くなった文書と下調べを整理する | 開発 | 低 |
+| [016](016-ssh-agent.md) | SSH agent の転送を、残りの環境で確かめる | 確認 | 中 |

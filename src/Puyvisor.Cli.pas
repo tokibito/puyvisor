@@ -131,6 +131,9 @@ type
     [Positional]
     [Required]
     Name: string;
+    [Short('A')]
+    [Help('let the guest use the keys in your SSH agent while you are connected')]
+    ForwardAgent: Boolean;
     [AfterDoubleDash]
     [Help('command for the shell of the guest; none for a login')]
     Command: TArray<string>;
@@ -583,8 +586,11 @@ end;
 function Ssh(const Args: TArray<string>): Integer;
 begin
   var Options := Parse<TSshOptions>('ssh', Args, Default(TSshOptions));
+  if Options.ForwardAgent then
+    CheckAgent;
   // As ssh does it: the words become one line for the shell of the guest
-  var Command := GuestCommand(Options.Name, string.Join(' ', Options.Command), True);
+  var Command :=
+      GuestCommand(Options.Name, string.Join(' ', Options.Command), True, Options.ForwardAgent);
   if OnWindows then
     Exit(Command.Status.Code);
   Command.Exec;
