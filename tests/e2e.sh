@@ -231,7 +231,7 @@ check() (
   "$P" ssh "$vm" -- "$serve"
   expect 'publishes the new port' served "$(fetch "$((port + 1))")"
   [ -z "${PUYVISOR_E2E_LAN:-}" ] || expect 'publishes to the LAN' served "$(fetch "$((port + 1))" "$(lan_address)")"
-  expect 'shows the messages of the kernel' yes "$("$P" logs "$vm" | grep -q 'Linux version' && echo yes || echo no)"
+  expect 'shows the messages of the kernel' yes "$("$P" logs "$vm" | grep -q '\] systemd\[1\]: ' && echo yes || echo no)"
   expect 'publishes the old port no more' refused "$(curl -s --noproxy '*' "http://127.0.0.1:$port/" || echo refused)"
   expect 'is one machine' 1 "$(machines)"
   kill_holder
@@ -258,11 +258,8 @@ for image in "$@"; do
   if [ -n "${PUYVISOR_E2E_ONE_BY_ONE:-}" ]; then wait "$job" || result=1; else jobs+=("$job"); fi
   port=$((port + 2))
 done
-if [ -n "${PUYVISOR_E2E_ONE_BY_ONE:-}" ]; then
-  check_project "$1" || result=1
-else
-  check_project "$1" & jobs+=("$!")
-fi
 # bash 3 of macOS takes an empty array for an unset one
 for job in ${jobs[@]+"${jobs[@]}"}; do wait "$job" || result=1; done
+# Not together with the others, for the sake of the memory
+check_project "$1" || result=1
 exit $result

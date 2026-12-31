@@ -361,8 +361,8 @@ puyvisor ssh web
 - On Apple Silicon, the VMs are arm64, and so are the containers in them. Container images need an arm64 version.
 - A guest reaches services of the host through an address such as `192.168.64.1`, unless they listen only on `127.0.0.1`.
 - macOS may ask for access to the local network. puyvisor also works without it, through the `nc` of macOS, but more slowly.
-- At the first start of a VM, `logs` shows only the login screen. The messages of the kernel come from the second start on, and
-  not at all for VMs made with puyvisor 0.1.0.
+- At the first start of a VM, `logs` shows only the login screen. The messages of the kernel come from the second start on,
+  without the very first ones, and not at all for VMs made with puyvisor 0.1.0.
 
 ## Starting with the system
 
