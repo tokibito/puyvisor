@@ -18,6 +18,12 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request makes the run for the one before it useless. Every other run has a group
+# of its own: nothing may stop one that publishes, and those by hand are kept for a test
+concurrency:
+  group: release-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 defaults:
   run:
     # Unlike the default `bash -e` it also sets pipefail
