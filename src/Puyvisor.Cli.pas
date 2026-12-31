@@ -18,13 +18,16 @@ uses
   Puyvisor.Holder,
   Puyvisor.Host,
   Puyvisor.Images,
+  Puyvisor.Lifecycle,
   Puyvisor.Platform,
   Puyvisor.Ports,
   Puyvisor.Proxy,
   Puyvisor.Report,
   Puyvisor.Skill,
   Puyvisor.Ssh,
+  Puyvisor.Up,
   Puyvisor.Vms,
+  Puyvisor.Windows,
   System.IOUtils,
   System.JSON,
   System.RegularExpressions,
@@ -207,6 +210,24 @@ type
     Output: string;
   end;
 
+  TUpOptions = record
+    [Range(1, 86400)]
+    [ValueName('SECONDS')]
+    [Help('how long to wait for each guest')]
+    Timeout: Integer;
+  end;
+
+  TProvisionOptions = record
+    [Positional]
+    [Help('only this VM')]
+    Name: string;
+  end;
+
+  TDestroyOptions = record
+    [Help('kill the VMs first if they run')]
+    Force: Boolean;
+  end;
+
 const
   GeneralHelp = '''
     puyvisor runs Debian and Ubuntu VMs without a screen.
@@ -226,8 +247,14 @@ const
       publish NAME PORT...  Reach TCP ports of the guest through the host, as 8080:80
       unpublish NAME PORT...  Undo that for ports of the host
       logs NAME             Show the serial console of the guest
-      autostart NAME        Print a unit of systemd that starts a VM with the host
+      autostart NAME        Print a service file or task that starts a VM with the host
       run NAME              Hold a VM in the foreground (for a service manager)
+
+    VMs of the puyvisor.toml in this directory:
+      up                    Make and start them, and set them up
+      provision [NAME]      Copy the files and run `provision` again
+      down                  Stop them
+      destroy               Delete them with their disks
 
     Browser:
       proxy                 Serve http://NAME.localhost:8000/ until Ctrl+C
@@ -262,16 +289,6 @@ begin
           .Replace('''' + Executable + ' --help''', '''puyvisor ' + Command + ' --help'''),
       Outcome.ExitCode
     );
-end;
-
-function BackendOf(const Vm: TVmConfig): string;
-begin
-  Result := IfThen(Vm.Backend = '', Backends[0], Vm.Backend);
-end;
-
-function PlatformOf(const Vm: TVmConfig): IPlatform;
-begin
-  Result := BackendPlatform(BackendOf(Vm));
 end;
 
 function Backend(const Args: TArray<string>): Integer;
@@ -335,50 +352,26 @@ begin
     raise EPuyvisor.Create(Path + ' is not one public key of SSH');
 end;
 
-procedure StartAndWait(const Name: string; Wait: Boolean; Timeout: Integer);
-begin
-  StartHolder(Name);
-  if Wait then
-  begin
-    Note('Waiting for the guest');
-    WaitUntilReady(Name, Timeout);
-  end;
-end;
-
 function Create(const Args: TArray<string>): Integer;
 begin
   var Initial := Default(TCreateOptions);
-  Initial.Image := 'debian-13';
-  Initial.Cpus := 2;
-  Initial.Memory := 2048;
-  Initial.Disk := 20;
+  Initial.Image := DefaultImage;
+  Initial.Cpus := DefaultCpus;
+  Initial.Memory := DefaultMemoryMiB;
+  Initial.Disk := DefaultDiskGiB;
   Initial.Timeout := 600;
   var Options := Parse<TCreateOptions>('create', Args, Initial);
-  CheckNewVm(Options.Name);
-  var Ports := ParsePublishedPorts(Options.Publish);
-  var Backend := CurrentBackend;
-  var Platform := BackendPlatform(Backend);
-  for var Check in Platform.CheckHost do
-    if not Check.Ok then
-      raise EPuyvisor.Create(Check.Title + ': ' + Check.Detail);
-  var Source := FindImage(Options.Image, HostArch);
-  var Keys: TArray<string> := nil;
-  for var Path in Options.SshKey do
-    Keys := Keys + [ReadPublicKey(Path)];
-
   var Vm := Default(TVmConfig);
   Vm.Name := Options.Name;
-  Vm.Image := Source.Id;
-  Vm.ImageHash := EnsureImage(Source).Hash;
-  Vm.Arch := HostArch;
-  Vm.Backend := Backend;
+  Vm.Image := Options.Image;
   Vm.Cpus := Options.Cpus;
   Vm.MemoryMiB := Options.Memory;
   Vm.DiskGiB := Options.Disk;
-  Vm.Ports := Ports;
-  Vm.CreatedAt := TInstant.FromUnixSeconds(TInstant.Now.ToUnixSeconds).ToString;
-  Note('Making ' + Vm.Name + ' from ' + Source.Id);
-  CreateVm(Vm, Source, Platform, Keys);
+  Vm.Ports := ParsePublishedPorts(Options.Publish);
+  var Keys: TArray<string> := nil;
+  for var Path in Options.SshKey do
+    Keys := Keys + [ReadPublicKey(Path)];
+  MakeVm(Vm, Keys);
   if Options.NoStart then
     WriteLn(Vm.Name + ' is made; start it with `puyvisor start ' + Vm.Name + '`')
   else
@@ -451,6 +444,8 @@ begin
     Format('size:    %d CPUs, %d MiB memory, %d GiB disk', [Vm.Cpus, Vm.MemoryMiB, Vm.DiskGiB])
   );
   WriteLn('created: ' + Vm.CreatedAt);
+  if Vm.Project <> '' then
+    WriteLn('project: ' + Vm.Project);
   if Now.Pid > 0 then
   begin
     WriteLn('started: ' + Now.StartedAt);
@@ -529,29 +524,10 @@ begin
   Initial.Timeout := 120;
   var Options := Parse<TStopOptions>('stop', Args, Initial);
   LoadVm(Options.Name);
-  if VmStatus(Options.Name).State <> TVmState.Stopped then
-  begin
-    TellHolder(Options.Name, 'stop');
-    if not WaitUntilStopped(Options.Name, Options.Timeout) then
-      raise EPuyvisor.Create(
-        Format(
-          '%s still runs after %d seconds; `puyvisor kill %s` cuts the power',
-          [Options.Name, Options.Timeout, Options.Name]
-        )
-      );
-  end;
+  AskToStop(Options.Name);
+  WaitForStop(Options.Name, Options.Timeout);
   WriteLn(Options.Name + ' is stopped');
   Result := 0;
-end;
-
-procedure KillAndWait(const Name: string);
-begin
-  if VmStatus(Name).State = TVmState.Stopped then
-    Exit;
-  KillVm(Name);
-  // One that still starts ends when QEMU has answered
-  if not WaitUntilStopped(Name, 60) then
-    raise EPuyvisor.Create(Name + ' does not end');
 end;
 
 function Kill(const Args: TArray<string>): Integer;
@@ -702,21 +678,58 @@ begin
   var Options := Parse<TAutostartOptions>('autostart', Args, Default(TAutostartOptions));
   var Platform := PlatformOf(LoadVm(Options.Name));
   var ProgramPath := GetExecutablePath;
-  if TPath.GetFileName(ProgramPath) = 'puy' then
+  if TPath.GetFileNameWithoutExtension(ProgramPath) = 'puy' then
     raise EPuyvisor.Create('build puyvisor first: the unit needs the path of the executable');
   var Unit_ := Platform.Autostart(Options.Name, ProgramPath, DataDirectory);
   var FileName := 'FILE';
   if Options.Output = '' then
-    Write(Unit_.Contents)
+  begin
+    Write(Unit_.Contents);
+    if Unit_.IsUtf16 then
+      Note('Use `-o FILE` to install it: the file has to be UTF-16');
+  end
   else
   begin
-    TFile.WriteAllText(Options.Output, Unit_.Contents);
-    FileName := ShellQuote(Options.Output);
+    if Unit_.IsUtf16 then
+      TFile.WriteAllText(Options.Output, Unit_.Contents, TEncoding.Unicode)
+    else
+      TFile.WriteAllText(Options.Output, Unit_.Contents);
+    if OnWindows then
+      FileName := PowerShellQuote(Options.Output)
+    else
+      FileName := ShellQuote(Options.Output);
   end;
   Note(
     'Nothing is installed. To install it, stop the VM and run:'#10 +
         Unit_.Instructions.Replace('FILE', FileName)
   );
+  Result := 0;
+end;
+
+function Up(const Args: TArray<string>): Integer;
+begin
+  var Initial := Default(TUpOptions);
+  Initial.Timeout := 600;
+  Result := UpProject(Parse<TUpOptions>('up', Args, Initial).Timeout);
+end;
+
+function Provision(const Args: TArray<string>): Integer;
+begin
+  var Options := Parse<TProvisionOptions>('provision', Args, Default(TProvisionOptions));
+  Result := ProvisionProject(Options.Name, 600);
+end;
+
+function Down(const Args: TArray<string>): Integer;
+begin
+  var Initial := Default(TUpOptions);
+  Initial.Timeout := 120;
+  DownProject(Parse<TUpOptions>('down', Args, Initial).Timeout);
+  Result := 0;
+end;
+
+function Destroy_(const Args: TArray<string>): Integer;
+begin
+  DestroyProject(Parse<TDestroyOptions>('destroy', Args, Default(TDestroyOptions)).Force);
   Result := 0;
 end;
 
@@ -749,6 +762,10 @@ begin
     'stop': Result := Stop(Rest);
     'kill': Result := Kill(Rest);
     'delete': Result := Delete(Rest);
+    'up': Result := Up(Rest);
+    'provision': Result := Provision(Rest);
+    'down': Result := Down(Rest);
+    'destroy': Result := Destroy_(Rest);
     'ssh': Result := Ssh(Rest);
     'ssh-config': Result := SshConfig(Rest);
     'publish': Result := Publish(Rest);

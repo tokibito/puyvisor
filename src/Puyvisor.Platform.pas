@@ -54,10 +54,12 @@ type
 
   // What starts a VM with the host
   TAutostart = record
-    // Where the file belongs, and what is in it
+    // Where the file belongs, or the name it is registered under, and what is in it
     Path: string;
     Contents: string;
-    // How to install it, for the user to do
+    // How the file has to be written; UTF-8 otherwise
+    IsUtf16: Boolean;
+    // How to install it, for the user to do. FILE stands for the file
     Instructions: string;
   end;
 

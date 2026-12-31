@@ -154,9 +154,63 @@ puyvisor status web                  # show the published ports
 - `publish` and `unpublish` take effect the next time the VM starts. Run `stop` and then `start`; a reboot inside the guest
   is not enough.
 - Without an address, the port listens on `127.0.0.1`, for this computer only. `0.0.0.0:8080:80` opens it to other devices on
-  the LAN as well (not with WSL2).
+  the LAN as well.
 - The server in the guest must listen on `0.0.0.0` or similar, not only on the guest's `127.0.0.1`.
 - The VM does not start if a port of the host is already in use. Ports below 1024 usually need root.
+
+### Describing VMs in a file
+
+Write the VMs of a project to `puyvisor.toml`, and `puyvisor up` in that folder makes them, starts them and sets them up. With the
+file in the repository, `git clone` and `puyvisor up` are enough for everybody in a team.
+
+```toml
+[vms.web]
+image = "ubuntu-24.04"
+cpus = 2
+memory = 2048                                  # MiB
+disk = 20                                      # GiB
+ports = ["5432:5432"]                          # as for `publish`; not needed for `puyvisor proxy`
+copy = ["./provision:provision"]               # HOST:GUEST
+provision = "cd provision && sudo ./setup.sh"  # once
+run = "cd app && ./start.sh"                   # after each start of the guest; has to return
+```
+
+Everything but the line `[vms.NAME]` can be left out.
+
+```
+puyvisor up                          # make and start the VMs, and set them up; can be repeated
+puyvisor provision [web]             # copy the files and run `provision` again
+puyvisor down                        # stop the VMs
+puyvisor destroy                     # delete the VMs with their disks; --force if they run
+```
+
+- `provision` and `run` go to the shell of the user `puyvisor` in its home directory; write `sudo` for root. Their output is
+  shown, and when one fails, `up` ends with its exit code. The next `up` tries it again, so write them such that they can be
+  repeated. In a text of several lines, start with `set -e` to stop at the first error.
+- `copy` puts the contents of a folder into a folder of the guest, or one file at a path. Files that you have deleted since stay
+  in the guest. Files that need root go to the home directory first; let `provision` install them.
+- When `provision` or a copied file has changed since, `up` tells you, but does not run `provision` again by itself.
+- `up` also takes over new values of `cpus`, `memory` and `ports`, for the next start of the VM. A new `image` or `disk` needs a new
+  VM.
+- What only you want different, such as less memory, goes to `puyvisor.local.toml` with the same layout. Its items take the place of
+  those in `puyvisor.toml`, lists as a whole. Add it to `.gitignore`.
+- The names are those of all VMs on the computer, so `up` refuses a name that a VM outside this folder has.
+
+With [puybox](#running-containers-with-puybox), for example, copy its executable and the `compose.yaml`, and start the containers with
+`run`:
+
+```toml
+[vms.box]
+image = "ubuntu-24.04"
+copy = ["./puybox:bin/puybox", "./compose.yaml:app/compose.yaml"]
+provision = """
+set -e
+sudo apt-get update
+sudo apt-get install -y iproute2 nftables
+sudo install bin/puybox /usr/local/bin/puybox
+"""
+run = "cd app && sudo puybox up -d"
+```
 
 ### Opening web servers by name
 
@@ -265,7 +319,6 @@ A VM keeps the backend it was made with, whatever you choose later.
 - **Enabling WSL can make VirtualBox slower.** Choose `virtualbox` on a PC that uses Vagrant or similar.
 - `wsl --shutdown` also cuts the power of running VMs.
 - The VMs share the memory limit of WSL, which is half of the PC by default.
-- Ports can be published on `127.0.0.1` only, and `autostart` is not supported yet.
 - To remove everything, delete all VMs and run `wsl --unregister puyvisor`.
 
 ### VirtualBox
@@ -273,7 +326,7 @@ A VM keeps the backend it was made with, whatever you choose later.
 - puyvisor touches only the VMs it made, never those of Vagrant or others.
 - The VMs appear in the VirtualBox window with names like `puyvisor-web`. Do not change them there, since puyvisor sets them up
   again at each start.
-- `autostart` is not supported yet.
+- `autostart` works on Windows only, not yet with VirtualBox on Linux.
 
 ### Windows (experimental)
 
@@ -308,11 +361,12 @@ puyvisor ssh web
 - On Apple Silicon, the VMs are arm64, and so are the containers in them. Container images need an arm64 version.
 - A guest reaches services of the host through an address such as `192.168.64.1`, unless they listen only on `127.0.0.1`.
 - macOS may ask for access to the local network. puyvisor also works without it, through the `nc` of macOS, but more slowly.
-- `logs` shows only the login screen, not the messages of the kernel.
+- At the first start of a VM, `logs` shows only the login screen. The messages of the kernel come from the second start on,
+  without the very first ones, and not at all for VMs made with puyvisor 0.1.0.
 
 ## Starting with the system
 
-`autostart` writes a service file and prints the commands that register it. It does not register anything itself. The file
+`autostart` writes a service file, or a task for Windows, and prints the commands that register it. It does not register anything itself. The file
 contains the paths of the executable and the data, so run it from where puyvisor is installed, such as `~/.local/bin`. Stop the
 VM with `puyvisor stop web` before you register it.
 
@@ -337,6 +391,16 @@ sudo systemctl daemon-reload
 
 **macOS** (launchd): the VM starts when you log in. To remove it, run `launchctl bootout gui/$(id -u)/puyvisor.web` and delete the
 file in `~/Library/LaunchAgents`.
+
+**Windows** (Task Scheduler): the VM starts when you sign in. In PowerShell:
+
+```
+puyvisor autostart web -o puyvisor-web.xml
+```
+
+- The task only starts the VM. `list`, `stop`, `start` and the others work as before.
+- It does not stop the guest when you sign out or shut down Windows. Run `puyvisor stop` first.
+- To remove it, run `schtasks /delete /tn puyvisor-web`.
 
 ## Files
 

@@ -25,6 +25,9 @@ VirtualBox 版、macOS の Virtualization.framework 版。
 | `puyvisor status [NAME] --json` | プロキシ、VM、VM の中で待ち受けているポートと URL を、プログラム向けに出す |
 | `puyvisor skill` | Claude Code 用の手順書を表示する。`--install` は `~/.claude/skills` に置く |
 | `puyvisor start NAME` | 起動し、SSH でつながるまで待つ |
+| `puyvisor up` | 今のフォルダの `puyvisor.toml` の VM を作り、起動し、初期設定する |
+| `puyvisor provision [NAME]` | `copy` と `provision` をやり直す |
+| `puyvisor down` / `destroy` | そのプロジェクトの VM を全部止める / 消す |
 | `puyvisor stop NAME` | 電源ボタンを押し、ゲストが終わるのを待つ |
 | `puyvisor kill NAME` | すぐに電源を切る |
 | `puyvisor delete NAME` | VM とそのディスクを消す（動いていれば断る。`--force` は電源を切ってから消す） |
@@ -36,9 +39,9 @@ VirtualBox 版、macOS の Virtualization.framework 版。
 | `puyvisor logs NAME` | ゲストのシリアルコンソールの記録 |
 | `puyvisor run NAME` | VM を持つプロセスを前面で動かす（自動起動の設定から呼ぶ） |
 | `puyvisor backend [NAME]` | VM を動かす仕組みを表示する / 選ぶ |
-| `puyvisor autostart NAME` | systemd の設定ファイルを出力する。登録はしない |
+| `puyvisor autostart NAME` | systemd、launchd、タスク スケジューラの設定ファイルを出力する。登録はしない |
 
-終了コードは、成功が 0、失敗が 1、使い方の誤りが 2。`ssh` はゲストのコマンドの終了コードを返す。
+終了コードは、成功が 0、失敗が 1、使い方の誤りが 2。`ssh`、`up`、`provision` はゲストのコマンドの終了コードを返す。
 
 ## 常駐の作り: VM ごとに 1 つの保持プロセス
 
@@ -75,6 +78,28 @@ systemd ─────────────同じ `run`───────
 - `KillMode=mixed`: 既定では SIGTERM が QEMU にも届き、ゲストの電源がいきなり切れる
 - `TimeoutStopSec=120`: 保持プロセスの 90 秒より長くする
 - `Type=notify`: VM が動き出してから起動済みになる。`Restart=on-failure`: 正常に止めたものは上げ直さない
+
+## 自動起動（Windows）
+
+`autostart NAME` は、タスク スケジューラの XML を出力する（`Puyvisor.Windows`）。サインインしたときに PowerShell の
+`Start-Process` で保持プロセスを隠れたコンソールに起動し、タスクはすぐ終わる。`start` と同じ方法なので、保持プロセスはタスクの
+外で動き続ける。
+
+- ファイルは UTF-16 で書く。Windows が書き出す形で、`schtasks` が日本語のユーザー名を含むパスも読めるようにするため
+- 既定ではバッテリーで動かず、電源を抜くと止められるので、どちらも切る
+
+## 構成ファイル（`up`）
+
+`Puyvisor.Project` が `puyvisor.toml` と `puyvisor.local.toml` を読み、`Puyvisor.Up` が VM を 1 台ずつ順に合わせる。
+
+1. VM がなければ作る。あれば、同じプロジェクトのものか確かめ、CPU、メモリ、ポートを `vm.json` に書く
+2. 止まっていれば起動し、使えるまで待つ
+3. `provision` が済んでいなければ、`copy` のファイルを tar にして SSH で送り（`Puyvisor.Copies`）、`provision` を実行する。成功したら、
+   ファイルの中身とコマンドのハッシュを `vm.json` に書く。済んでいてハッシュが違えば、知らせるだけにする
+4. ゲストの起動の番号（`boot_id`）が、`run` が最後に成功したときと違えば、`run` を実行する
+
+`down` と `destroy` は `puyvisor.toml` の中身を見ず、`vm.json` の `Project` がこのフォルダの VM を対象にする。ファイルから消した VM も
+片付けられる。同じ VM への `up` と `provision` は、`locks/vm-NAME.up.lock` で 1 つずつにする。
 
 ## OS ごとの違い
 
@@ -121,6 +146,8 @@ puyvisor run web（Windows の保持プロセス）──子──▶ wsl.exe �
 - WSL のカーネルでは KVM がモジュールなので、使う前に `modprobe` する
 - QEMU の転送は WSL の `127.0.0.1` で待ち受け、WSL がそれを Windows の `127.0.0.1` につなぐ。つながるまで 1 秒ほど
   かかるので、その場で足した転送は、つながるのを待ってから返す
+- WSL が渡すのは `127.0.0.1` だけなので、ほかのアドレスに公開するポートは、保持プロセスが Windows の側で待ち受け、QEMU が
+  転送する `127.0.0.1` の空いたポートに中継する（`Puyvisor.Relay`）
 - ディスクは WSL の中の `/var/lib/puyvisor/ID/disk.img`。`ID` は `wsl.id` に書く
 
 ### macOS
@@ -133,6 +160,8 @@ puyvisor run web（Windows の保持プロセス）──子──▶ wsl.exe �
   既定では MAC アドレスを名乗らないので、cloud-init の `network-config` で名乗らせる。MAC アドレスは `vz.mac` に取っておく
 - 保持プロセスが、SSH と公開するポートを `Puyvisor.Relay` で中継する。IP は接続のたびに調べるので、変わってもよい。
   ほかの仕組みと同じ `127.0.0.1` になり、`ssh_config` も変えずに済む。プロキシは IP に直接つなぐ
+- 記録できるコンソールは virtio の `hvc0` だけで、配布イメージのカーネルはそこに書かない。cloud-init で GRUB の設定に
+  `console=hvc0` を足すので、2 回目の起動からカーネルの記録が `logs` に出る（`hvc0` ができる前の、最初の部分は欠ける）
 - macOS 15 以降は、許可のないプログラムが同じネットワークの機器につなぐのを「到達できない」として拒む。VM もその対象で、
   裏で動くプログラムでは許可を求める画面が出ないこともある。そのときは `/usr/bin/nc` を子プロセスにして通す
 
@@ -155,7 +184,7 @@ proxy.json, locks/proxy.lock  動いているプロキシのポート（ロッ�
 settings.json                 選んだ仕組み（既定のままならない）
 ssh_config                    全 VM への ssh の設定（VM の作成後の最初の起動、ポートの変更、削除で書き直す）
 locks/                        ロック用の空ファイル（消さない）
-vms/NAME/vm.json              CPU、メモリ、前回の SSH のポート、公開するポートなど
+vms/NAME/vm.json              CPU、メモリ、前回の SSH のポート、公開するポート、`up` のフォルダと済んだ `provision` など
 vms/NAME/disk.img             ディスク（イメージとは独立。形式は OS ごとに決める）
 vms/NAME/seed.iso             cloud-init の種
 vms/NAME/id_ed25519, known_hosts   この VM 専用の SSH の鍵と、ゲストのホスト鍵

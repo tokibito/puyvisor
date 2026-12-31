@@ -9,6 +9,13 @@ uses
   Puyvisor.Platform,
   Puyvisor.Ports;
 
+const
+  // For a VM that nobody says more about
+  DefaultImage = 'debian-13';
+  DefaultCpus = 2;
+  DefaultMemoryMiB = 2048;
+  DefaultDiskGiB = 20;
+
 type
   // `vm.json`
   TVmConfig = record
@@ -25,7 +32,15 @@ type
     SshPort: Integer;
     Ports: TArray<TPublishedPort>;
     CreatedAt: string;
+    // The directory of the `puyvisor.toml` it is from, empty for one of `create`
+    Project: string;
+    // A hash of what `provision` was when it last succeeded, empty before that
+    Provisioned: string;
+    // The boot ID of the guest in which `run` last succeeded
+    RanInBoot: string;
   end;
+
+  TVmChange = reference to procedure(var Vm: TVmConfig);
 
   TVmState = (Stopped, Starting, Running, Stopping, NotResponding);
 
@@ -47,6 +62,7 @@ function VmFile(const Name, FileName: string): string;
 function VmNames: TArray<string>;
 function LoadVm(const Name: string): TVmConfig;
 // These also work while the VM runs
+procedure ChangeVm(const Name: string; const Change: TVmChange);
 procedure SaveSshPort(const Name: string; Port: Integer);
 // Removed are ports of the host. For the next start of the VM. Returns all the ports
 function ChangePorts(
@@ -62,6 +78,9 @@ procedure UpdateSshConfig;
 // Who has the lock may start, change and delete the VM; the holder has it as long as the VM
 // runs. Raises when somebody has it for longer than a moment
 function LockVm(const Name: string): TFileLock;
+
+// Held while a command sets up the guest. Raises when another one does
+function LockProvisioning(const Name: string): TFileLock;
 
 function VmStatus(const Name: string): TVmStatus;
 function StateText(State: TVmState): string;
@@ -100,6 +119,7 @@ uses
   Puyvisor.Common,
   Puyvisor.Control,
   Puyvisor.Ssh,
+  Puyvisor.Windows,
   System.Generics.Collections,
   System.IOUtils,
   System.NetEncoding,
@@ -117,8 +137,6 @@ type
     Pid: Integer;
     Ended: TFunc<Boolean>;
   end;
-
-  TVmChange = reference to procedure(var Vm: TVmConfig);
 
 const
   // sun_path has 108 bytes with the zero at its end, and 104 on macOS
@@ -189,6 +207,12 @@ begin
       raise EPuyvisor.Create('the VM `' + Name + '` runs, or another command works on it');
     Sleep(50);
   end;
+end;
+
+function LockProvisioning(const Name: string): TFileLock;
+begin
+  if not TFileLock.TryAcquire(TPath.ChangeExtension(LockPath(Name), '.up.lock'), Result) then
+    raise EPuyvisor.Create('another command sets up the VM `' + Name + '` right now');
 end;
 
 // The holder keeps the lock of the VM as long as it runs, so changes of `vm.json` have their own
@@ -334,6 +358,7 @@ begin
   var Setup := Default(TGuestSetup);
   Setup.HostName := Vm.Name;
   Setup.IsFoundByMac := OnMacOS;
+  Setup.HasVirtioConsole := OnMacOS;
   Setup.InstanceId := 'puyvisor-' + Vm.Name + '-' + TCryptoRandom.Token(8);
 
   var KeyPath := TPath.Combine(Directory, 'id_ed25519');
@@ -446,12 +471,6 @@ begin
   WriteFileAtomic(VmFile(Name, 'holder.json'), TJson.Serialize<THolderRecord>(Holder));
 end;
 
-// A literal of PowerShell
-function PowerShellQuote(const S: string): string;
-begin
-  Result := #39 + S.Replace(#39, #39#39) + #39;
-end;
-
 // Starts `puyvisor run` so that it goes on when the terminal closes
 function SpawnHolder(const Name, LogPath: string): TSpawnedHolder;
 begin
@@ -474,15 +493,9 @@ begin
     end;
     Exit;
   end;
-  // A child would share the console of this program, and end when its window closes.
-  // Only `Start-Process` gives it one of its own that nobody sees
   var Script := Format(
-    '$ErrorActionPreference = "Stop"; ' +
-        '(Start-Process -PassThru -WindowStyle Hidden -FilePath %s -ArgumentList %s).Id',
-    [
-      PowerShellQuote(GetExecutablePath),
-      PowerShellQuote(Format('run %s --log "%s"', [Name, LogPath]))
-    ]
+    '$ErrorActionPreference = "Stop"; (%s).Id',
+    [StartHidden(GetExecutablePath, Name, LogPath)]
   );
   var Output := TCommand.Create('powershell')
       .Args([
