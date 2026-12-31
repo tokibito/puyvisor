@@ -32,12 +32,15 @@ uses
   Puyvisor.Linux,
   Puyvisor.Ports,
   Puyvisor.Qmp,
+  Puyvisor.Relay,
+  Puyvisor.Windows,
   System.Hash,
   System.IOUtils,
   System.SysUtils;
 
 const
   Distribution = 'puyvisor';
+  LocalAddress = '127.0.0.1';
   // What the distribution begins as
   RootUrl = 'https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/x86_64/' +
       'alpine-minirootfs-3.25.1-x86_64.tar.gz';
@@ -348,6 +351,44 @@ begin
   TFile.Delete(Path);
 end;
 
+// WSL passes on only 127.0.0.1. For a port at another address QEMU gets a free one there, which the
+// holder then relays to, in the same order
+function ForQemu(const Ports: TArray<TPublishedPort>): TArray<TPublishedPort>;
+begin
+  Result := Copy(Ports);
+  for var I := 0 to High(Ports) do
+    if Ports[I].HostAddress <> LocalAddress then
+    begin
+      Result[I].HostAddress := LocalAddress;
+      Result[I].HostPort := AnyFreePort(Ports + Result);
+    end;
+end;
+
+procedure RelayPorts(const Published, Inner: TArray<TPublishedPort>);
+begin
+  for var I := 0 to High(Published) do
+    if Published[I].HostAddress <> LocalAddress then
+    begin
+      var Target := Default(TEndpoint);
+      Target.Host := LocalAddress;
+      Target.Port := Inner[I].HostPort;
+      try
+        StartRelay(
+          Published[I],
+          function: TEndpoint
+          begin
+            Result := Target;
+          end
+        );
+      except
+        on E: ESocketError do
+          raise EPuyvisor.Create(
+            Format('cannot publish %s: %s', [Published[I].ToString, E.Message])
+          );
+      end;
+    end;
+end;
+
 // WSL lets Windows reach a port of 127.0.0.1 only some time after a program listens there
 procedure WaitForPort(Port: Integer);
 begin
@@ -384,11 +425,6 @@ end;
 
 function TWslPlatform.StartMachine(const Spec: TMachineSpec): IMachine;
 begin
-  for var Port in Spec.Ports do
-    if Port.HostAddress <> '127.0.0.1' then
-      raise EPuyvisor.Create(
-        Format('cannot publish %s: with wsl2 only 127.0.0.1 works', [Port.ToString])
-      );
   EnsureDistribution;
   var Id := TFile.ReadAllText(TPath.Combine(Spec.Directory, IdFile)).Trim;
   CopyIn(Spec.SeedPath, VmsRoot + Id + '/seed.iso');
@@ -400,7 +436,11 @@ begin
   for var Attempt := 1 to 5 do
   begin
     CheckPublishedPorts(Spec.Ports);
-    var SshPort := ChooseSshPort(IfThen(Attempt = 1, Spec.PreferredSshPort, 0), Spec.Ports);
+    Inner.Ports := ForQemu(Spec.Ports);
+    var SshPort := ChooseSshPort(
+      IfThen(Attempt = 1, Spec.PreferredSshPort, 0),
+      Spec.Ports + Inner.Ports
+    );
     var Process := InDistribution(
       ['sh', ScriptsRoot + 'run', Id] + QemuArguments(Inner, SshPort, 'stdio')
     )
@@ -410,15 +450,15 @@ begin
         .NewProcessGroup
         .KillOnParentExit
         .Spawn;
+    var Qmp: TQmpSession := nil;
     try
-      var Qmp := TTask.WithTimeout<TQmpSession>(
+      Qmp := TTask.WithTimeout<TQmpSession>(
         StartTimeoutMs,
         function: TQmpSession
         begin
           Result := TQmpSession.Create(Process.Stdout, Process.Stdin);
         end
       );
-      Exit(TWslMachine.Create(Process, Qmp, Spec.ConsolePath, SshPort));
     except
       on E: ETimeoutError do
       begin
@@ -434,15 +474,23 @@ begin
         var Log := ReadEnd(Spec.ConsolePath);
         if not Log.Contains('host forwarding') then
           raise EPuyvisor.Create(Format('QEMU ended with %s: %s', [Status.ToString, Log]));
+        Continue;
       end;
     end;
+    try
+      RelayPorts(Spec.Ports, Inner.Ports);
+    except
+      Process.Kill;
+      raise;
+    end;
+    Exit(TWslMachine.Create(Process, Qmp, Spec.ConsolePath, SshPort));
   end;
   raise EPuyvisor.Create('there is no free port for SSH');
 end;
 
 function TWslPlatform.Autostart(const VmName, ProgramPath, DataDirectory: string): TAutostart;
 begin
-  raise EPuyvisor.Create('autostart does not work with wsl2 yet');
+  Result := TaskAutostart(VmName, ProgramPath, DataDirectory);
 end;
 
 constructor TWslMachine.Create(

@@ -25,6 +25,19 @@ begin
   Assert(Root.GetValue<string>('ssh_keys.ed25519_private') = Setup.HostKeyPrivate);
   Assert(not Root.GetValue<Boolean>('ssh_pwauth'));
   Assert(Root.GetValue<Boolean>('users[0].lock_passwd'));
+  Assert(not Text.Contains('grub'));
+end;
+
+[Test]
+procedure SendsTheMessagesToTheVirtioConsole;
+begin
+  var Setup := Default(TGuestSetup);
+  Setup.HasVirtioConsole := True;
+  var Text := UserData(Setup);
+  var Root := TJSONValue.Parse(Text.Substring(Text.IndexOf(#10) + 1));
+  Assert(Root.GetValue<string>('write_files[0].path').EndsWith('/90puyvisor'));
+  Assert(Root.GetValue<string>('write_files[1].content').EndsWith(' console=hvc0"'#10));
+  Assert(Root.GetValue<string>('runcmd[0]') = 'update-grub || true');
 end;
 
 end.

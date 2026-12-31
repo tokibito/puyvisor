@@ -34,6 +34,7 @@ uses
   Puyvisor.Disk,
   Puyvisor.Forwards,
   Puyvisor.Ports,
+  Puyvisor.Windows,
   System.IOUtils,
   System.SysUtils;
 
@@ -406,7 +407,9 @@ function TVirtualBoxPlatform.Autostart(
   const VmName, ProgramPath, DataDirectory: string
 ): TAutostart;
 begin
-  raise EPuyvisor.Create('autostart does not work with VirtualBox yet');
+  if not OnWindows then
+    raise EPuyvisor.Create('autostart does not work with VirtualBox on Linux yet');
+  Result := TaskAutostart(VmName, ProgramPath, DataDirectory);
 end;
 
 constructor TVirtualBoxMachine.Create(

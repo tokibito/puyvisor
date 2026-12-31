@@ -44,6 +44,7 @@ const
     | `reachable` が `false` | アプリを `0.0.0.0` で待ち受けるように直す |
     | `state` が `stopped` | `puyvisor start 名前` |
     | `state` が `busy` のまま | `puyvisor logs 名前 --holder` を見る |
+    | VM がなく、フォルダに `puyvisor.toml` がある | そのフォルダで `puyvisor up` |
     | VM がない | `puyvisor create 名前 --image ubuntu-24.04`。初回はイメージの取得に数分かかる |
     | URL で 502 が出る | アプリがその番号で答えていない。`listening` と見比べる |
     | 作成や起動に失敗する | `puyvisor doctor` と `puyvisor logs 名前` |
@@ -62,18 +63,21 @@ const
     puybox は `compose.yaml` のコンテナを動かす道具で、VM の中で root で使う。`compose.yaml` のあるフォルダで実行する。
 
     ```
-    puyvisor ssh 名前 -- 'cd フォルダ && sudo puybox ps'
+    puyvisor ssh 名前 -- 'cd フォルダ && sudo puybox ps --json'
     puyvisor ssh 名前 -- 'cd フォルダ && sudo puybox up -d'
     puyvisor ssh 名前 -- 'cd フォルダ && sudo puybox logs --tail 50'
     ```
+
+    `ps --json` の `state` が `running` で、`health` が `healthy` か `null`（ヘルスチェックなし）なら動いている。`unhealthy` や
+    `ended`（`exitCode` が終了コード）なら `logs` で理由を調べる。使い方の表示が出たら puybox が古いので、`--json` を外す。
 
     `compose.yaml` の `ports` は `"8080:80"` のように書く。`127.0.0.1:8080:80` では VM の外から開けない。
     1 つの VM で 8080 番以外を使っても、`status --json` の `url` にはその番号が入る。
 
     ## 気を付けること
 
-    - `delete` はディスクごと消え、元に戻せない。`kill` は電源をいきなり切る。どちらも、ユーザーが頼んだときだけ使う
-    - `stop`、`start` も、動いているアプリを止める。先に確認する
+    - `delete` と `destroy` はディスクごと消え、元に戻せない。`kill` は電源をいきなり切る。どれも、ユーザーが頼んだときだけ使う
+    - `stop`、`down`、`start` も、動いているアプリを止める。先に確認する
     - `puyvisor proxy` は終わらないコマンドなので、自分で動かすならバックグラウンドで動かす
 
     ''';

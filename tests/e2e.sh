@@ -8,6 +8,8 @@
 # $PUYVISOR_E2E_PROGRAM is a program to test instead of a new build, relative to the repository.
 # With $PUYVISOR_E2E_AGENT_SERVICE, forwards the agent service of Windows, too, which has to run and gets
 # a key for a moment.
+# With $PUYVISOR_E2E_LAN, opens a port to the LAN for a while. With $PUYVISOR_E2E_AUTOSTART, registers a
+# task of Windows for a while. Both only for computers that are thrown away.
 # Usage: tests/e2e.sh [IMAGE... | --clean]
 set -eu
 cd "$(dirname "$0")/.."
@@ -137,6 +139,65 @@ forwarded() (
   case $seen in *"agent-$vm"*) echo yes ;; *) echo no ;; esac
 )
 
+lan_address() {
+  powershell -NoProfile -Command '(Get-NetIPConfiguration | Where-Object IPv4DefaultGateway)[0].IPv4Address[0].IPAddress' | tr -d '\r'
+}
+
+# The task of Windows starts the stopped VM, which outlives it. Stops the VM again
+check_task() {
+  "$P" autostart "$vm" -o "$PUYVISOR_HOME/$vm.xml" 2>/dev/null
+  schtasks /create /tn "puyvisor-$vm" /xml "$PUYVISOR_HOME/$vm.xml" >/dev/null
+  schtasks /run /tn "puyvisor-$vm" >/dev/null
+  for _ in $(seq 60); do
+    [ "$(state)" != running ] || break
+    sleep 1
+  done
+  sleep 5
+  schtasks /query /tn "puyvisor-$vm" /v /fo list | grep -i 'result\|^status' || true
+  schtasks /delete /tn "puyvisor-$vm" /f >/dev/null
+  expect 'is started by a task' running "$(state)"
+  "$P" stop "$vm" >/dev/null
+}
+
+# The VM of a puyvisor.toml
+check_project() (
+  set -eu
+  vm=e2e-project
+  mkdir -p "$PUYVISOR_HOME/project/setup"
+  cd "$PUYVISOR_HOME/project"
+  cat > puyvisor.toml <<END
+[vms.$vm]
+image = "$1"
+memory = 4096
+disk = 8
+copy = ["./setup:setup", "one.txt:in/two.txt"]
+provision = "cd setup && ./setup.sh"
+run = "echo run >> ~/log"
+END
+  printf '[vms.%s]\nmemory = 1024\n' "$vm" > puyvisor.local.toml
+  echo copied > one.txt
+  printf '#!/bin/sh\necho setup >> ~/log\nexit 3\n' > setup/setup.sh
+  chmod +x setup/setup.sh
+  expect 'passes the exit code of provision on' 3 "$("$P" up >/dev/null 2>&1 || echo $?)"
+  expect 'does not run after that' setup "$("$P" ssh "$vm" -- cat log)"
+  printf '#!/bin/sh\necho setup >> ~/log\n' > setup/setup.sh
+  "$P" up >/dev/null
+  "$P" up >/dev/null
+  expect 'provisions again, and then no more' 'setup setup run' "$("$P" ssh "$vm" -- 'echo $(cat log)')"
+  expect 'copies a file' copied "$("$P" ssh "$vm" -- cat in/two.txt)"
+  expect 'uses the local file' 1024 "$("$P" status "$vm" | tr -d '\r' | sed -n 's/.* \([0-9]*\) MiB memory.*/\1/p')"
+  "$P" down >/dev/null
+  expect 'goes down' stopped "$(state)"
+  echo '# changed' >> setup/setup.sh
+  expect 'tells of a change' 1 "$("$P" up 2>&1 >/dev/null | grep -c 'has changed since')"
+  expect 'runs at each start' 'setup setup run run' "$("$P" ssh "$vm" -- 'echo $(cat log)')"
+  "$P" provision "$vm" >/dev/null
+  expect 'provisions when asked to' 'setup setup run run setup' "$("$P" ssh "$vm" -- 'echo $(cat log)')"
+  expect 'is not destroyed while it runs' refused "$("$P" destroy 2>/dev/null || echo refused)"
+  "$P" destroy --force >/dev/null
+  expect 'is destroyed' gone "$("$P" status "$vm" 2>/dev/null || echo gone)"
+)
+
 check() (
   set -eu
   vm=e2e-$(echo "$1" | tr -d .)
@@ -157,7 +218,7 @@ check() (
   "$P" ssh "$vm" -- "$serve"
   expect 'publishes a port' served "$(fetch "$port")"
   "$P" unpublish "$vm" "$port" >/dev/null 2>&1
-  "$P" publish "$vm" "$((port + 1)):8000" >/dev/null 2>&1
+  "$P" publish "$vm" "${PUYVISOR_E2E_LAN:+0.0.0.0:}$((port + 1)):8000" >/dev/null 2>&1
   expect 'is reached by name' served "$(fetch "$proxy" "8000.$vm.localhost")"
   expect 'reports what listens' "http://8000.$vm.localhost:$proxy/" "$("$P" status "$vm" --json | sed -n 's/.*"url": "\(.*8000[.].*\)".*/\1/p')"
   expect 'changes ports only at the next start' served "$(fetch "$port")"
@@ -169,12 +230,15 @@ check() (
   expect 'keeps its disk' kept "$("$P" ssh "$vm" -- cat file)"
   "$P" ssh "$vm" -- "$serve"
   expect 'publishes the new port' served "$(fetch "$((port + 1))")"
+  [ -z "${PUYVISOR_E2E_LAN:-}" ] || expect 'publishes to the LAN' served "$(fetch "$((port + 1))" "$(lan_address)")"
+  expect 'shows the messages of the kernel' yes "$("$P" logs "$vm" | grep -q 'Linux version' && echo yes || echo no)"
   expect 'publishes the old port no more' refused "$(curl -s --noproxy '*' "http://127.0.0.1:$port/" || echo refused)"
   expect 'is one machine' 1 "$(machines)"
   kill_holder
   sleep 1
   expect 'ends with its holder' stopped "$(state)"
   expect 'leaves no machine' 0 "$(machines_left)"
+  [ -z "${PUYVISOR_E2E_AUTOSTART:-}" ] || check_task
   "$P" start --no-wait "$vm" >/dev/null
   "$P" kill "$vm" >/dev/null
   expect 'is killed' stopped "$(state)"
@@ -194,6 +258,11 @@ for image in "$@"; do
   if [ -n "${PUYVISOR_E2E_ONE_BY_ONE:-}" ]; then wait "$job" || result=1; else jobs+=("$job"); fi
   port=$((port + 2))
 done
+if [ -n "${PUYVISOR_E2E_ONE_BY_ONE:-}" ]; then
+  check_project "$1" || result=1
+else
+  check_project "$1" & jobs+=("$!")
+fi
 # bash 3 of macOS takes an empty array for an unset one
 for job in ${jobs[@]+"${jobs[@]}"}; do wait "$job" || result=1; done
 exit $result

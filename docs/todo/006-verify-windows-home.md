@@ -15,5 +15,7 @@ VM が遅くなることがある。
 - [ ] `stop` と `start` の後もつながる
 - [ ] VM の中で puybox を動かし、`proxy` を通してブラウザで見られる
 - [ ] Vagrant の VM に影響がない
+- [ ] `autostart` のタスクを、管理者でない PowerShell から登録できる。サインインし直すと VM が動き、ウィンドウが残らない
+- [ ] サインアウトや Windows の終了のときに、ゲストが正常に止まるか（止まらない見込みで、README には先に `stop` と書いている）
 
 007 の主な項目も終わっていれば、README の Windows から experimental を外す（DECISIONS の 25）。

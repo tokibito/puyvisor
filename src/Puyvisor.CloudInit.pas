@@ -20,6 +20,8 @@ type
     HostKeyPublic: string;
     // Whether the host looks for the address of the guest by its MAC address
     IsFoundByMac: Boolean;
+    // Whether the console that the host records is `hvc0`, where the images write no messages
+    HasVirtioConsole: Boolean;
   end;
 
 function UserData(const Setup: TGuestSetup): string;
@@ -60,8 +62,23 @@ begin
       .AddPair('users', TJSONArray.Create(User))
       .AddPair('disable_root', True)
       .AddPair('ssh_pwauth', False)
-      .AddPair('ssh_keys', HostKeys)
-      .AddPair('write_files', TJSONArray.Create(AptFile));
+      .AddPair('ssh_keys', HostKeys);
+  var Files := TJSONArray.Create(AptFile);
+  if Setup.HasVirtioConsole then
+  begin
+    // From the second start on. The last console also gets what systemd says
+    Files.Add(
+      TJSONObject.Create
+          .AddPair('path', '/etc/default/grub.d/95-puyvisor.cfg')
+          .AddPair(
+            'content',
+            'GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT console=hvc0"'#10
+          )
+    );
+    // A VM without these messages is still a good one
+    Root.AddPair('runcmd', TJSONArray.Create.Add('update-grub || true'));
+  end;
+  Root.AddPair('write_files', Files);
   Result := '#cloud-config'#10 + Root.Format(2) + #10;
 end;
 
