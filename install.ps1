@@ -4,7 +4,7 @@
 #
 # Environment variables:
 #   PUYVISOR_VERSION       the version to install, such as `0.1.0`; the latest by default
-#   PUYVISOR_INSTALL_DIR   where to put the program; `%LOCALAPPDATA%\Programs\puyvisor` by default
+#   PUYVISOR_INSTALL_DIR   where to put the program; `%USERPROFILE%\.local\bin` by default
 #   PUYVISOR_ADD_TO_PATH   `1` adds that folder to the PATH of the user, `0` does not; asks by default
 #   PUYVISOR_SILENT        `1` asks nothing, shows only errors, and adds the folder to PATH unless
 #                          PUYVISOR_ADD_TO_PATH is `0`
@@ -100,7 +100,7 @@
 
     $url = if ($env:PUYVISOR_RELEASES_URL) { $env:PUYVISOR_RELEASES_URL } else { 'https://github.com/tokibito/puyvisor/releases' }
     $url += if ($env:PUYVISOR_VERSION) { '/download/v' + ($env:PUYVISOR_VERSION -replace '^v', '') } else { '/latest/download' }
-    $bin = if ($env:PUYVISOR_INSTALL_DIR) { $env:PUYVISOR_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\puyvisor' }
+    $bin = if ($env:PUYVISOR_INSTALL_DIR) { $env:PUYVISOR_INSTALL_DIR } else { Join-Path $env:USERPROFILE '.local\bin' }
     $name = 'puyvisor-windows-x64'
     $archive = "$name.zip"
 
@@ -159,6 +159,11 @@
         } else {
             Say "$bin is not in PATH; to add it, run this script again with `$env:PUYVISOR_ADD_TO_PATH = '1'"
         }
+    }
+    # Where this script put it before, and where nothing updates it any more
+    $before = if (-not $env:PUYVISOR_INSTALL_DIR -and $env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Programs\puyvisor' }
+    if ($before -and (Test-Path -LiteralPath (Join-Path $before 'puyvisor.exe'))) {
+        Say "an older puyvisor is still in $before, and may run instead of this one; delete that folder"
     }
     Say 'next, check what this computer needs to run VMs: puyvisor doctor'
 }

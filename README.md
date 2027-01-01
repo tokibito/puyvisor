@@ -67,7 +67,7 @@ puyvisor doctor
 
 - The scripts ([install.sh](install.sh), [install.ps1](install.ps1)) check the hash of the download. They need neither root nor
   an administrator.
-- The program goes to `~/.local/bin`, and on Windows to `%LOCALAPPDATA%\Programs\puyvisor`. If that folder is not in `PATH`, the
+- The program goes to `~/.local/bin`, and on Windows to `%USERPROFILE%\.local\bin`. If that folder is not in `PATH`, the
   script asks whether to add it, on Linux and macOS in the profile of your shell, such as `~/.bashrc` or `~/.zshrc`. There, open
   a new terminal afterwards, or run the line it prints.
 - The environment variables `PUYVISOR_VERSION` (such as `0.1.0`) and `PUYVISOR_INSTALL_DIR` choose another version or folder. On
@@ -75,6 +75,9 @@ puyvisor doctor
 - For scripts and CI, set `PUYVISOR_SILENT` to `1` (`curl ... | PUYVISOR_SILENT=1 sh`, or `$env:PUYVISOR_SILENT = '1'` before the
   line for Windows). The script then asks nothing, prints only errors, and adds the folder to `PATH`, also for the next steps of
   GitHub Actions. With `PUYVISOR_ADD_TO_PATH` set to `0` it leaves `PATH` alone.
+- Earlier versions of the script for Windows used `%LOCALAPPDATA%\Programs\puyvisor`. If you have that folder, delete
+  it after the update, as the old program in it may run instead
+  of the new one. Stop its VMs before, and register `autostart` again if you use it.
 
 ### Installing by hand
 
